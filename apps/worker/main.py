@@ -5,10 +5,12 @@ import os
 
 from celery import Celery
 
+from core import redact
 from core.db import make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
 
+redact.install()
 celery = Celery("platform", broker=os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
 celery.conf.beat_schedule = {"outbox": {"task": "outbox.dispatch", "schedule": 5.0}}
 

@@ -1,10 +1,226 @@
-from fastapi import FastAPI
+import json
+import os
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Literal
+from uuid import UUID
+from zoneinfo import available_timezones
 
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
+
+from apps.api.auth import current_user
+from core import audit, killswitch, mandates, redact, tenancy
+from core.contract import TenantContext
+from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
 
+redact.install()
 app = FastAPI(title="Automation Platform")
+
+
+@lru_cache
+def get_sessions() -> Sessions:
+    return make_sessions(os.environ["DATABASE_URL"])
+
+
+@dataclass(frozen=True)
+class Member:
+    ctx: TenantContext
+    user: str
+    role: str
+
+
+async def member(
+    tenant_id: UUID,
+    user: str = Depends(current_user),
+    sessions: Sessions = Depends(get_sessions),
+) -> AsyncIterator[Member]:
+    """One transaction per request. A tenant you do not belong to does not exist."""
+    async with tenant_session(sessions, tenant_id) as session:
+        role = await tenancy.role_of(session, tenant_id, user)
+        if role is None:
+            raise HTTPException(404, "not found")
+        yield Member(TenantContext(tenant_id, session), user, role)
+
+
+def owner(m: Member = Depends(member, scope="function")) -> Member:
+    if m.role != "owner":
+        raise HTTPException(403, "owner only")
+    return m
+
+
+# scope="function" commits before the response is sent, so a 200 means it is saved.
+MEMBER = Depends(member, scope="function")
+OWNER = Depends(owner, scope="function")
+
+
+async def rows(m: Member, sql: str, **params: Any) -> list[dict[str, Any]]:
+    return [dict(r._mapping) for r in await m.ctx.session.execute(text(sql), params)]
 
 
 @app.get("/healthz")
 def healthz() -> dict[str, object]:
     return {"ok": True, "products": sorted(discover())}
+
+
+class NewTenant(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    timezone: str
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+    @field_validator("timezone")
+    @classmethod
+    def known(cls, value: str) -> str:
+        if value not in available_timezones():
+            raise ValueError("unknown timezone")
+        return value
+
+
+@app.post("/tenants", status_code=201)
+async def create_tenant(
+    body: NewTenant,
+    user: str = Depends(current_user),
+    sessions: Sessions = Depends(get_sessions),
+) -> dict[str, UUID]:
+    return {
+        "id": await tenancy.create_tenant(
+            sessions, user, body.name, body.timezone, body.currency
+        )
+    }
+
+
+@app.get("/tenants/{tenant_id}")
+async def get_tenant(m: Member = MEMBER) -> dict[str, Any]:
+    [row] = await rows(m, "SELECT id, name, timezone, currency, status FROM tenants")
+    return row
+
+
+class Deletion(BaseModel):
+    confirm_name: str
+
+
+@app.delete("/tenants/{tenant_id}", status_code=204)
+async def delete_tenant(body: Deletion, m: Member = OWNER) -> None:
+    if body.confirm_name != await m.ctx.session.scalar(text("SELECT name FROM tenants")):
+        raise HTTPException(409, "name does not match")
+    await tenancy.delete_tenant(m.ctx.session, m.ctx.tenant_id)
+
+
+class Fact(BaseModel):
+    value: Any
+
+
+@app.get("/tenants/{tenant_id}/brain/facts")
+async def facts(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m, "SELECT key, value, source, confirmed_at FROM brain_facts ORDER BY key"
+    )
+
+
+@app.put("/tenants/{tenant_id}/brain/facts/{key}", status_code=204)
+async def put_fact(key: str, body: Fact, m: Member = MEMBER) -> None:
+    """A fact typed by the client is confirmed. AI drafts (phase 4) arrive unconfirmed."""
+    await m.ctx.session.execute(
+        text(
+            "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, "
+            "confirmed_at) VALUES (:t, :k, CAST(:v AS jsonb), 'client', :u, now()) "
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = CAST(:v AS jsonb), "
+            "source = 'client', confirmed_by = :u, confirmed_at = now()"
+        ),
+        {"t": m.ctx.tenant_id, "k": key, "v": json.dumps(body.value), "u": m.user},
+    )
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "brain.fact_set", key)
+
+
+class NewClaim(BaseModel):
+    text: str = Field(min_length=1)
+    proof: str = Field(min_length=1)
+
+
+@app.get("/tenants/{tenant_id}/claims")
+async def claims(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m, "SELECT id, text, proof, approved_at, revoked_at FROM claims ORDER BY created_at"
+    )
+
+
+@app.post("/tenants/{tenant_id}/claims", status_code=201)
+async def add_claim(body: NewClaim, m: Member = MEMBER) -> dict[str, UUID]:
+    claim_id = await m.ctx.session.scalar(
+        text("INSERT INTO claims (tenant_id, text, proof) VALUES (:t, :x, :p) RETURNING id"),
+        {"t": m.ctx.tenant_id, "x": body.text, "p": body.proof},
+    )
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "claim.added", str(claim_id))
+    return {"id": claim_id}
+
+
+@app.post("/tenants/{tenant_id}/claims/{claim_id}/{step}", status_code=204)
+async def change_claim(
+    claim_id: UUID, step: Literal["approve", "revoke"], m: Member = OWNER
+) -> None:
+    change = (
+        "approved_by = :u, approved_at = now() WHERE approved_at IS NULL AND revoked_at IS NULL"
+        if step == "approve"
+        else "revoked_at = now() WHERE revoked_at IS NULL"
+    )
+    found = await m.ctx.session.scalar(
+        text(f"UPDATE claims SET {change} AND id = :id RETURNING id"),
+        {"id": claim_id, "u": m.user},
+    )
+    if not found:
+        raise HTTPException(404, "not found")
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, f"claim.{step}", str(claim_id))
+
+
+class Signature(BaseModel):
+    terms: mandates.MandateTerms
+    signer_name: str = Field(min_length=2)
+    accept: Literal[True]
+
+
+@app.get("/tenants/{tenant_id}/mandates/latest")
+async def latest_mandate(m: Member = MEMBER) -> mandates.Mandate:
+    mandate = await mandates.latest(m.ctx)
+    if mandate is None:
+        raise HTTPException(404, "not found")
+    return mandate
+
+
+@app.post("/tenants/{tenant_id}/mandates", status_code=201)
+async def sign_mandate(body: Signature, m: Member = OWNER) -> dict[str, int]:
+    return {"version": await mandates.sign(m.ctx, body.terms, m.user, body.signer_name)}
+
+
+class Stop(BaseModel):
+    reason: str = "Pause everything"
+
+
+@app.get("/tenants/{tenant_id}/kill-switches")
+async def switches(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m, "SELECT id, scope, target, reason, by_operator FROM kill_switches WHERE active"
+    )
+
+
+@app.post("/tenants/{tenant_id}/kill-switches", status_code=201)
+async def pause_everything(body: Stop, m: Member = MEMBER) -> dict[str, UUID]:
+    """Any member may stop; only an owner may start again."""
+    return {"id": await killswitch.engage(m.ctx, m.user, body.reason)}
+
+
+@app.post("/tenants/{tenant_id}/kill-switches/{switch_id}/release", status_code=204)
+async def release(switch_id: UUID, m: Member = OWNER) -> None:
+    if not await killswitch.release(m.ctx, m.user, switch_id):
+        raise HTTPException(404, "not found")
+
+
+@app.get("/tenants/{tenant_id}/audit")
+async def audit_log(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m,
+        "SELECT created_at, actor, action, target, mandate_version FROM audit_log "
+        "ORDER BY created_at DESC LIMIT 200",
+    )
