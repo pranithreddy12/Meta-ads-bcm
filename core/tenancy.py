@@ -41,8 +41,7 @@ async def role_of(session: AsyncSession, tenant_id: UUID, user_id: str) -> str |
 
 async def delete_tenant(session: AsyncSession, tenant_id: UUID) -> None:
     """Every tenant table cascades from tenants. Only the fact of deletion is kept."""
-    # ponytail: brand asset files are not removed because nothing uploads them yet.
-    # Delete them here when the storage adapter arrives.
+    # The caller removes the tenant's stored files first (core.storage).
     await session.execute(
         text("INSERT INTO deletion_log (deleted_tenant) VALUES (:t)"), {"t": tenant_id}
     )

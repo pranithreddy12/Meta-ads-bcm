@@ -1,0 +1,10 @@
+# [A] Spend limit per tenant per calendar month (UTC). Reaching it stops AI calls, nothing else.
+monthly_budget_usd: 10
+model: claude-opus-5-6
+effort: medium
+max_tokens: 8000
+# US$ per million tokens: [input, output]. A model not listed is charged at the dearest rate.
+prices:
+  claude-opus-5-6: [4, 20]
+  claude-opus-5: [5, 25]
+  claude-opus-4-8: [5, 25]
