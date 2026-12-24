@@ -360,6 +360,8 @@ class Run:
         if found:
             meta_id = found[0]
         else:
+            if kind is Kind.CAMPAIGN:
+                await self.cap(obj)
             spec = self.spec(obj)
             if kind is Kind.CREATIVE:
                 await self.gate()
@@ -377,7 +379,25 @@ class Run:
             )
         obj["meta_id"] = meta_id
 
-    async def keep(self, obj: dict[str, Any], key: str, value: str) -> None:
+    async def cap(self, obj: dict[str, Any]) -> None:
+        """The new campaign's share of what is left this month, taken from the others first."""
+        from products.meta_ads import spend_caps  # it imports this module
+
+        try:
+            share = await spend_caps.make_room(
+                self.app,
+                self.tenant_id,
+                self.client,
+                obj["spec"]["daily_budget_minor"],
+                datetime.now(UTC),
+            )
+        except spend_caps.Failed as why:
+            raise Blocked(f"no room for its spend cap: {why}") from why
+        if share <= 0:
+            raise Blocked("nothing is left of this month's cap for its spend cap")
+        await self.keep(obj, "spend_cap_minor", share)
+
+    async def keep(self, obj: dict[str, Any], key: str, value: str | int) -> None:
         """Remembered before the object is made: read-back compares against it."""
         obj["spec"] = {**obj["spec"], key: value}
         async with tenant_session(self.app, self.tenant_id) as session:

@@ -30,7 +30,7 @@ from core import ai, policy, tenancy, vault
 from core.db import Sessions
 from core.niche import load_packs
 from core.registry import discover, install
-from products.meta_ads import changes, launch, optimiser, rejected, sync
+from products.meta_ads import changes, launch, optimiser, rejected, spend_caps, sync
 from products.meta_ads.meta.account import AccountInfo, AdObject
 from simulator.account import SimulatedAccount
 from simulator.market import Market, Weather
@@ -193,6 +193,7 @@ class Client:
         clock = datetime.combine(day, time(23), SYDNEY)
         app = w.sessions["app"]
         await rejected.run(app, w.tenant)
+        await spend_caps.run(app, w.tenant, clock)
         await sync.sync(app, w.tenant, clock)
         before = self.budgets()
         await optimiser.optimise(app, w.tenant, clock)

@@ -12,6 +12,7 @@ class SimulatedAccount:
         self.info = AccountInfo(1, currency, timezone)
         self.things: dict[str, AdObject] = {}
         self.rows: list[Insight] = []
+        self.lifetime: dict[str, int] = {}  # per campaign, where rows do not go back far
         self.hidden: list[tuple[date, int]] = []  # spent by ads since deleted or archived
 
     def put(self, *objects: AdObject) -> None:

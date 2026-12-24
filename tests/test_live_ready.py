@@ -1,16 +1,24 @@
 """Fixes asked for before the live test, 2026-12-24. Each test failed before its fix."""
 
+# ruff: noqa: F811 - pytest fixtures are imported and then named as parameters
+
 from collections.abc import AsyncIterator
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from sqlalchemy import text
 
 from core.vault import Secret
+from products.meta_ads.meta.account import Insight
+from products.meta_ads.meta.client import Kind, MetaError
+from products.meta_ads.meta.write import LiveMeta
 from tests.test_ads import World as AdsWorld
 from tests.test_ads import world as ads_world
 from tests.test_audit import alerts  # noqa: F401 - fixture
+from tests.test_launch import World, world  # noqa: F401 - fixture
 
 # The phase 3 world: one live campaign "100" and a simulated account.
 ads = pytest.fixture(ads_world._get_wrapped_function())
@@ -42,7 +50,7 @@ async def operator(ads: AdsWorld) -> AsyncIterator[Any]:
 
 @pytest.mark.parametrize(("scope", "target"), SWITCHES, ids=[s for s, _ in SWITCHES])
 async def test_the_watchdog_obeys_an_operator_switch(
-    ads: AdsWorld, operator: Any, alerts: list[Any], scope: str, target: str  # noqa: F811
+    ads: AdsWorld, operator: Any, alerts: list[Any], scope: str, target: str
 ) -> None:
     await ads.sign(watchdog_may_pause=False)  # a stop asks no mandate
     await operator(scope, target)
@@ -67,7 +75,7 @@ async def test_a_switch_for_something_else_leaves_the_ads_on(
 async def test_an_operator_pause_that_is_not_confirmed_alerts_once(
     ads: AdsWorld,
     operator: Any,
-    alerts: list[Any],  # noqa: F811
+    alerts: list[Any],
     monkeypatch: pytest.MonkeyPatch,
     scope: str,
     target: str,
@@ -95,3 +103,110 @@ async def test_the_operator_can_set_every_scope_from_the_command_line(
     assert await ads.rows(live) == [("account", "act_1"), ("global", ""), ("product", "meta_ads")]
     await killswitch.operator(ads.sessions["admin"], "off", "over", "account", "act_1")
     assert await ads.rows(live) == [("global", ""), ("product", "meta_ads")]
+
+# --- 2: the Meta spend cap follows the month -----------------------------------------------
+
+SYDNEY = ZoneInfo("Australia/Sydney")
+MONTHLY = 700_000  # the launch world's monthly cap
+
+
+def next_month() -> datetime:
+    first = (datetime.now(SYDNEY).replace(day=28) + timedelta(days=4)).replace(day=1)
+    return first.replace(hour=1, minute=0)
+
+
+async def live_campaign(world: World) -> str:
+    await world.launched()
+    await world.run()
+    return str(world.made(Kind.CAMPAIGN)[-1].id)
+
+
+def spent(world: World, campaign: str, amount: int, day: date) -> None:
+    world.account.rows.append(Insight("ad", campaign, day, amount, impressions=1000))
+
+
+def cap(world: World, campaign: str) -> int:
+    return int(world.meta.objects[campaign].details["spend_cap_minor"])
+
+
+async def reset(world: World, now: datetime) -> None:
+    from products.meta_ads import spend_caps
+
+    await spend_caps.run(world.sessions["app"], world.tenant, now)
+
+
+async def test_a_new_month_sets_the_cap_to_lifetime_spend_plus_what_is_allowed(
+    world: World,
+) -> None:
+    one = await live_campaign(world)
+    spent(world, one, 40_000, datetime.now(SYDNEY).date())
+    await reset(world, next_month())
+    assert cap(world, one) == 40_000 + MONTHLY
+    [(spec,)] = await world.sql("SELECT spec FROM desired_objects WHERE kind = 'campaign'")
+    assert spec["spend_cap_minor"] == 40_000 + MONTHLY
+    writes = world.meta.writes
+    await reset(world, next_month() + timedelta(days=1))
+    assert world.meta.writes == writes, "nothing changed, so nothing is written"
+
+
+async def test_a_second_campaign_takes_its_share_from_the_first(
+    world: World,
+) -> None:
+    one = await live_campaign(world)
+    two = await live_campaign(world)
+    assert cap(world, one) + cap(world, two) <= MONTHLY
+    spent(world, one, 30_000, next_month().date())
+    await reset(world, next_month() + timedelta(days=1))
+    left = MONTHLY - 30_000
+    assert (cap(world, one), cap(world, two)) == (30_000 + left // 2, left // 2)
+
+
+async def test_a_failed_cap_update_keeps_the_old_cap_and_alerts_once(
+    world: World,
+    alerts: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = await live_campaign(world)
+    old = cap(world, one)
+    spent(world, one, 40_000, datetime.now(SYDNEY).date())
+
+    async def refused(*_: Any) -> None:
+        raise MetaError("Meta said no")
+
+    monkeypatch.setattr(world.meta, "set_spend_cap", refused, raising=False)
+    await reset(world, next_month())
+    await reset(world, next_month() + timedelta(minutes=30))
+    assert cap(world, one) == old
+    assert [a.subject for a in alerts] == ["Spend cap NOT updated"]
+
+
+async def test_no_new_campaign_if_the_others_cannot_give_up_their_share(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = await live_campaign(world)
+
+    async def refused(*_: Any) -> None:
+        raise MetaError("Meta said no")
+
+    monkeypatch.setattr(world.meta, "set_spend_cap", refused, raising=False)
+    second = await world.launched()
+    await world.run()
+    status, why = await world.status(second)
+    assert status == "blocked" and "spend cap" in why
+    assert cap(world, one) == MONTHLY and len(world.made(Kind.CAMPAIGN)) == 1
+
+
+async def test_the_live_client_sets_a_cap_and_reads_lifetime_spend() -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"data": [{"spend": "12.34"}], "success": True})
+
+    meta = LiveMeta(Secret("t"), "1", httpx.MockTransport(answer))
+    await meta.set_spend_cap("55", 12_345)
+    assert await meta.lifetime_spend("55", "AUD") == 1234
+    assert (seen[0].method, seen[0].url.path[-3:]) == ("POST", "/55")
+    assert b"spend_cap=12345" in seen[0].content
+    assert seen[1].url.path.endswith("/55/insights")
+    assert seen[1].url.params["date_preset"] == "maximum"

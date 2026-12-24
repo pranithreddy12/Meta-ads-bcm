@@ -135,6 +135,19 @@ class SimulatedMeta(SimulatedChecks):
         details = {**self._current(object_id).details, "daily_budget_minor": daily_budget_minor}
         self._change(object_id, details=details)
 
+    async def set_spend_cap(self, object_id: str, spend_cap_minor: int) -> None:
+        obj = self._current(object_id)
+        self._change(
+            object_id,
+            details={**obj.details, "spend_cap_minor": spend_cap_minor},
+            raw={**obj.raw, "spend_cap": str(spend_cap_minor)},
+        )
+
+    async def lifetime_spend(self, object_id: str, currency: str) -> int:
+        assert self.account is not None
+        rows = sum(r.spend for r in self.account.rows if r.campaign_id == object_id)
+        return self.account.lifetime.get(object_id, rows)
+
     async def find(self, account_id: str, kind: Kind, name: str) -> list[str]:
         return [
             o.id

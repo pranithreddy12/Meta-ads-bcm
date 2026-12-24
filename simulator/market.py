@@ -71,7 +71,7 @@ class Market:
                            if c == campaign.id and sunday <= d <= day)
                 spend = min(spend, int(budget * self.weather.weekly) - used)
             limit = spend_caps.get(campaign.id)
-            if limit and self.weather.enforce_spend_cap:  # for the life of the campaign
+            if limit is not None and self.weather.enforce_spend_cap:  # for the life of the campaign
                 spend = min(spend, limit - sum(v for (c, _), v in self.truth.items()
                                                if c == campaign.id))
             share = max(spend, 0) // len(ads)
@@ -85,6 +85,11 @@ class Market:
     def report(self, today: date) -> None:
         """What the product can see now."""
         newest = today - timedelta(days=self.weather.report_lag_days)
+        total: dict[str, int] = {}
+        for (campaign, _, day), spend in self.ads.items():
+            if day <= newest:
+                total[campaign] = total.get(campaign, 0) + spend
+        self.account.lifetime = total
         self.account.rows = [
             Insight(ad, campaign, day, spend, spend // 2)
             for (campaign, ad, day), spend in self.ads.items()

@@ -16,7 +16,7 @@ import httpx
 
 from core.vault import Secret
 from products.meta_ads.meta import readback
-from products.meta_ads.meta.account import act
+from products.meta_ads.meta.account import act, to_minor
 from products.meta_ads.meta.checks import Checks
 from products.meta_ads.meta.client import (
     AccountRestricted,
@@ -259,3 +259,18 @@ class LiveMeta(Checks):
 
     async def set_budget(self, object_id: str, daily_budget_minor: int) -> None:
         await self._post(_number(object_id), {"daily_budget": str(daily_budget_minor)})
+
+    async def set_spend_cap(self, object_id: str, spend_cap_minor: int) -> None:
+        await self._post(_number(object_id), {"spend_cap": str(spend_cap_minor)})
+
+    async def lifetime_spend(self, object_id: str, currency: str) -> int:
+        try:
+            rows = await self.graph.all(
+                self.token,
+                f"{_number(object_id)}/insights",
+                fields="spend",
+                date_preset="maximum",
+            )
+        except httpx.HTTPError as error:
+            raise MetaError(f"could not read spend: {type(error).__name__}") from error
+        return sum(to_minor(r["spend"], currency) for r in rows)
