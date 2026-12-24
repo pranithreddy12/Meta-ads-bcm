@@ -1,4 +1,6 @@
-"""Operator step until the console exists (phase 8). Uses DATABASE_URL_MIGRATOR.
+"""Operator step until the console exists (phase 8). Uses DATABASE_URL_MIGRATOR for the change
+and DATABASE_URL for preflight, which must pass first, whichever way the mode moves.
+"Pause everything" never needs this.
 
 python -m apps.set_mode TENANT_ID shadow|supervised|autopilot
 The mandate still wins when it is stricter."""
@@ -10,11 +12,19 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from core import audit
+from core import audit, redact
+from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
+from products.meta_ads import launch, preflight
+from simulator.account import SimulatedAccount
+from simulator.meta import SimulatedMeta
 
 
-async def set_mode(admin: Sessions, tenant_id: UUID, mode: str) -> None:
+async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -> None:
+    async with tenant_session(app, tenant_id) as session:
+        checks = await preflight.run(TenantContext(tenant_id, session))
+    if failed := preflight.failures(checks):
+        raise ValueError(f"mode not changed: {failed}")
     async with tenant_session(admin, tenant_id) as session:
         found = await session.scalar(
             text(
@@ -34,5 +44,9 @@ async def set_mode(admin: Sessions, tenant_id: UUID, mode: str) -> None:
 
 if __name__ == "__main__":
     tenant, mode = sys.argv[1:]
+    redact.install()
+    if os.environ.get("META_SIMULATOR") == "1":  # local runs: check the fake account
+        launch.simulated_writer = SimulatedMeta(SimulatedAccount())
     admin = make_sessions(os.environ["DATABASE_URL_MIGRATOR"])
-    asyncio.run(set_mode(admin, UUID(tenant), mode))
+    app = make_sessions(os.environ["DATABASE_URL"])
+    asyncio.run(set_mode(admin, app, UUID(tenant), mode))

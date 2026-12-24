@@ -4,7 +4,16 @@ from pathlib import Path
 
 from core.contract import Action, CheckResult, EventHandler, Health, JobSpec, TenantContext
 from core.registry import load_manifest
-from products.meta_ads import changes, generate, ingest, launch, optimiser, reconcile, sync
+from products.meta_ads import (
+    changes,
+    generate,
+    ingest,
+    launch,
+    optimiser,
+    preflight,
+    reconcile,
+    sync,
+)
 from products.meta_ads.settings import Settings
 
 
@@ -30,8 +39,7 @@ class MetaAds:
         return {}
 
     async def preflight(self, ctx: TenantContext) -> Sequence[CheckResult]:
-        connected = await ingest.connection(ctx) is not None
-        return [CheckResult("meta_connected", connected, "Connect your Meta business account")]
+        return await preflight.run(ctx)
 
     async def health(self, ctx: TenantContext) -> Health:
         return Health.GREEN if await ingest.connection(ctx) else Health.RED

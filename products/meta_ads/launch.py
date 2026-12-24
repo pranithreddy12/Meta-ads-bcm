@@ -226,6 +226,16 @@ def client_for(conn: ingest.Connection) -> MetaClient:
     return simulated_writer
 
 
+def reader_for(conn: ingest.Connection) -> MetaClient:
+    """For reads only, so a real account we may not write to can still be checked."""
+    account = conn.ids["ad_account_id"]
+    if may_read_live(account) or may_write_live(account):
+        return LiveMeta(conn.token, conn.ids["page_id"])
+    if simulated_writer is None:
+        raise ingest.NotAllowed("live reads are off for this ad account")
+    return simulated_writer
+
+
 class Run:
     def __init__(
         self, app: Sessions, tenant_id: UUID, launch: Mapping[str, Any], client: MetaClient
@@ -475,6 +485,8 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             text("SELECT pg_try_advisory_xact_lock(hashtextextended(:a, 2))"), {"a": account}
         ):
             return
+        from products.meta_ads import preflight  # it imports this module
+
         try:
             async with tenant_session(app, tenant_id) as session:
                 conn = await ingest.connection(TenantContext(tenant_id, session))
@@ -483,6 +495,10 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             work = Run(app, tenant_id, launch, client_for(conn))
             await sync.sync(app, tenant_id)  # caps and account health are judged on fresh data
             await work.load()
+            async with tenant_session(app, tenant_id) as session:
+                checks = await preflight.run(TenantContext(tenant_id, session))
+            if failed := preflight.failures(checks):
+                raise Blocked(failed)
             for obj in work.objects:
                 await work.ensure(obj)
             await work.verify()

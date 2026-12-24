@@ -17,6 +17,7 @@ import httpx
 from core.vault import Secret
 from products.meta_ads.meta import readback
 from products.meta_ads.meta.account import act
+from products.meta_ads.meta.checks import Checks
 from products.meta_ads.meta.client import (
     AccountRestricted,
     Kind,
@@ -158,7 +159,7 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
     }
 
 
-class LiveMeta:
+class LiveMeta(Checks):
     def __init__(
         self, token: Secret, page_id: str, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:

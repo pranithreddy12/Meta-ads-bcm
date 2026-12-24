@@ -93,7 +93,7 @@ def budget(w: World, campaign: str) -> int | None:
 
 async def test_supervised_waits_for_one_click(world: World) -> None:  # noqa: F811
     campaign = await live(world)
-    await set_mode(world.sessions["admin"], world.tenant, "supervised")
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "supervised")
     change = await propose(world, campaign, "supervised")
     writes = world.meta.writes
     await go(world)
@@ -111,7 +111,7 @@ async def test_supervised_waits_for_one_click(world: World) -> None:  # noqa: F8
 
 async def test_a_rejected_or_old_change_is_never_applied(world: World) -> None:  # noqa: F811
     campaign = await live(world)
-    await set_mode(world.sessions["admin"], world.tenant, "supervised")
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "supervised")
     rejected = await propose(world, campaign, "supervised")
     assert await click(world, rejected, approve=False)
     old = await propose(world, campaign, "supervised", expires_hours=-1)
@@ -178,7 +178,7 @@ async def test_three_errors_stop_raises_until_the_operator_looks(world: World) -
     blocked = await propose(world, campaign, "autopilot")
     await go(world, 60)
     assert "queue_stopped" in (await state(world, blocked))[1]
-    await set_mode(world.sessions["admin"], world.tenant, "autopilot")
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "autopilot")
     again = await propose(world, campaign, "autopilot")
     await go(world, 80)
     assert (await state(world, again))[0] == "applied"
@@ -196,7 +196,7 @@ async def test_a_restricted_account_gets_no_write(world: World) -> None:  # noqa
 async def test_shadow_mode_blocks_even_a_queued_change(world: World) -> None:  # noqa: F811
     campaign = await live(world)
     change = await propose(world, campaign, "autopilot")
-    await set_mode(world.sessions["admin"], world.tenant, "shadow")
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "shadow")
     await go(world)
     assert "mode:shadow" in (await state(world, change))[1]
     assert budget(world, campaign) == 5000

@@ -21,6 +21,7 @@ from products.meta_ads.meta.client import (
 )
 from products.meta_ads.meta.write import payload
 from simulator.account import SimulatedAccount
+from simulator.checks import SimulatedChecks
 
 PAGE = "0"  # the simulator has one Page and does not check which
 
@@ -30,11 +31,12 @@ class Fault(StrEnum):
     RATE_LIMIT = "rate_limit"
 
 
-class SimulatedMeta:
+class SimulatedMeta(SimulatedChecks):
     """Writes. Given a SimulatedAccount, what is written there is also what gets read."""
 
     def __init__(self, account: SimulatedAccount | None = None) -> None:
         self.account = account
+        self.broken: dict[str, Any] = {}
         self.objects: dict[str, MetaObject] = {}
         self.owner: dict[str, str] = {}  # object id -> ad account
         self.restricted: set[str] = set()

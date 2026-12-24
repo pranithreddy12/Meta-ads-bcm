@@ -117,6 +117,22 @@ class World:
             assert all(o.status is Status.ACTIVE for o in self.made(kind)), kind
 
 
+async def test_lead_followed_up(sql: Any) -> None:
+    """Preflight wants one Meta lead that reached the CRM and was answered."""
+    await sql(
+        "WITH c AS (INSERT INTO contacts (tenant_id, name) VALUES (:t, 'Test lead') RETURNING id),"
+        " l AS (INSERT INTO leads (tenant_id, contact_id, source, external_lead_id, answers)"
+        " SELECT :t, id, 'meta', 'test-lead', CAST('{}' AS jsonb) FROM c RETURNING id),"
+        " v AS (INSERT INTO conversations (tenant_id, lead_id, channel)"
+        " SELECT :t, id, 'email' FROM l RETURNING id)"
+        " INSERT INTO messages (tenant_id, conversation_id, direction, subject, body,"
+        " idempotency_key, status) SELECT :t, id, 'out', 's', 'b', 'test', 'sent' FROM v"
+    )
+
+
+test_lead_followed_up.__test__ = False  # type: ignore[attr-defined]
+
+
 @pytest.fixture
 async def world(
     sessions: dict[str, Sessions],
@@ -134,7 +150,6 @@ async def world(
     config = policy.load_config().model_copy(update={"write_pace_seconds": 0})
     monkeypatch.setattr(policy, "load_config", lambda: config)
     await install(sessions["app"], a, discover()["meta_ads"])
-    await set_mode(sessions["admin"], a, "autopilot")  # the mandate is stricter
     ids = {"page_id": "77", "ad_account_id": "act_1", "consent_key": "ok",
            "consent_text": "You may email me."}
     await connect(sessions["admin"], a, ids, vault.Secret("sim"))
@@ -148,6 +163,8 @@ async def world(
             k=key, v=json.dumps(value),
         )
     await made.sign()
+    await test_lead_followed_up(made.sql)
+    await set_mode(sessions["admin"], sessions["app"], a, "autopilot")  # the mandate is stricter
     yield made
 
 
@@ -319,7 +336,7 @@ async def test_autopilot_mandate_launches_too(world: World) -> None:
 
 
 async def test_a_new_install_is_in_shadow_and_writes_nothing(world: World) -> None:
-    await set_mode(world.sessions["admin"], world.tenant, "shadow")
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "shadow")
     launch_id = await world.launched()
     await world.run()
     assert "mode:shadow" in (await world.status(launch_id))[1]

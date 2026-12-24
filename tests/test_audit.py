@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from apps.set_mode import set_mode
 from apps.watchdog.meta import LiveGuard
 from core import alerts as alerts_module
 from core import crm, killswitch, niche, redact
@@ -701,3 +702,93 @@ async def test_a_watchdog_stop_alerts(
     await ads.guard()
     assert told(alerts, "spike")
     assert told(alerts, "not paused") == (how == "fails")
+
+
+# --- 11: preflight before launch and before every mode change ------------------------------
+
+
+async def unknown(*_: Any) -> Any:
+    raise httpx.ConnectTimeout("no answer")
+
+
+BREAKS: dict[str, tuple[str, Any]] = {
+    "token_and_permissions": ("permissions", {"ads_management"}),
+    "asset_roles": ("account", {"user_tasks": ["ANALYZE"]}),
+    "account_active": ("account", {"account_status": 2}),
+    "payment_method": ("account", {"funding_source": None}),
+    "restriction": ("account", {"disable_reason": 1}),
+    "currency_timezone": ("account", {"timezone_name": ""}),
+    "page_published": ("page", {"is_published": False}),
+    "lead_terms": ("page", {"leadgen_tos_accepted": False}),
+    "privacy_url": ("url", False),
+    "test_lead": ("lead", None),
+    "unknown": ("raise", "page_facts"),
+}
+
+
+async def break_it(world: World, monkeypatch: pytest.MonkeyPatch, check: str) -> str:  # noqa: F811
+    what, how = BREAKS[check]
+    if what == "lead":
+        await world.sql("UPDATE messages SET status = 'queued'")
+    elif what == "raise":
+        monkeypatch.setattr(world.meta, how, unknown, raising=False)
+        return "page_published"
+    else:
+        world.meta.broken = {what: how}  # type: ignore[attr-defined]
+    return check
+
+
+async def mode_of(world: World) -> str:  # noqa: F811
+    [(mode,)] = await world.sql("SELECT mode FROM product_installs WHERE product_key = 'meta_ads'")
+    return str(mode)
+
+
+@pytest.mark.parametrize("check", BREAKS)
+async def test_a_failed_or_unknown_check_blocks_the_launch(
+    world: World, monkeypatch: pytest.MonkeyPatch, check: str  # noqa: F811
+) -> None:
+    await world.sign()
+    launch_id = await world.launched()
+    named = await break_it(world, monkeypatch, check)
+    await world.run()
+    status, error = await world.status(launch_id)
+    assert status == "blocked" and f"preflight:{named}" in error
+    assert world.meta.writes == 0
+
+
+@pytest.mark.parametrize("check", BREAKS)
+async def test_a_failed_or_unknown_check_blocks_a_mode_change(
+    world: World, monkeypatch: pytest.MonkeyPatch, check: str  # noqa: F811
+) -> None:
+    named = await break_it(world, monkeypatch, check)
+    with pytest.raises(ValueError, match=f"preflight:{named}"):
+        await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "supervised")
+    assert await mode_of(world) == "autopilot"
+
+
+@pytest.mark.parametrize(
+    ("url", "replies", "works"),
+    [
+        ("https://93.184.216.34/p", [200], True),
+        ("https://93.184.216.34/p", [404], False),
+        ("http://93.184.216.34/p", [200], False),
+        ("https://127.0.0.1/p", [200], False),
+        ("https://169.254.169.254/latest", [200], False),
+        ("https://93.184.216.34/p", ["https://10.0.0.1/admin", 200], False),
+    ],
+)
+async def test_the_privacy_link_check_stays_outside_our_network(
+    url: str, replies: list[Any], works: bool
+) -> None:
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        reply = replies.pop(0)
+        if isinstance(reply, str):
+            return httpx.Response(302, headers={"location": reply})
+        return httpx.Response(reply)
+
+    client = LiveMeta(Secret(FAKE), "77", httpx.MockTransport(answer))
+    assert await client.url_works(url) is works
+    assert set(asked) <= {"93.184.216.34"}

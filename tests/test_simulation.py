@@ -28,7 +28,7 @@ from products.meta_ads import changes, launch, optimiser, sync
 from products.meta_ads.meta.account import Insight
 from simulator.account import SimulatedAccount
 from simulator.meta import SimulatedMeta
-from tests.test_launch import World
+from tests.test_launch import World, test_lead_followed_up
 
 SYDNEY = ZoneInfo("Australia/Sydney")
 DAYS = 90
@@ -52,7 +52,6 @@ class Client:
         w, n = self.world, self.n
         sessions = w.sessions
         await install(sessions["app"], w.tenant, discover()["meta_ads"])
-        await set_mode(sessions["admin"], w.tenant, "autopilot")
         ids = {"page_id": str(100 + n), "ad_account_id": f"act_{n + 1}",
                "consent_key": "ok", "consent_text": "You may email me."}
         await connect(sessions["admin"], w.tenant, ids, vault.Secret("sim"))
@@ -74,6 +73,9 @@ class Client:
             mode="autopilot",
             ends_at=datetime.now(UTC) + timedelta(days=400),
         )
+        await test_lead_followed_up(w.sql)
+        self.use()  # preflight asks this tenant's Meta
+        await set_mode(sessions["admin"], sessions["app"], w.tenant, "autopilot")
         await w.sql(
             "UPDATE product_installs SET settings = CAST(:s AS jsonb) WHERE tenant_id = :t",
             s=json.dumps({"target_cpl_minor": TARGET, "offer": "demo", "locations": ["AU"]}),
