@@ -29,27 +29,34 @@ async def account_row(ctx: TenantContext) -> Any:
         await ctx.session.execute(
             text(
                 "SELECT external_id, status, timezone, currency, last_synced_at, "
-                "consecutive_errors "
+                "consecutive_errors, read_failed "
                 "FROM ad_accounts ORDER BY last_synced_at DESC LIMIT 1"
             )
         )
     ).first()
 
 
+OFF = "('PAUSED', 'DELETED', 'ARCHIVED')"
+
+
 async def budgets(ctx: TenantContext) -> tuple[dict[str, int], dict[str, datetime]]:
-    """Daily budget of everything active that holds one: campaigns, else their ad sets."""
+    """Every budget that could be spent: anything not switched off, whatever Meta calls its
+    state. A lifetime budget counts in full, since all of it could go in a day."""
     rows = (
         await ctx.session.execute(
             text(
-                "SELECT o.meta_id, o.daily_budget, o.budget_changed_at FROM ad_objects o "
+                "SELECT o.meta_id, coalesce(o.daily_budget, o.lifetime_budget) AS budget, "
+                "o.budget_changed_at FROM ad_objects o "
                 "LEFT JOIN ad_objects c ON c.meta_id = o.campaign_id "
-                "WHERE o.daily_budget IS NOT NULL AND o.effective_status = 'ACTIVE' AND "
-                "(o.kind = 'campaign' OR (o.kind = 'ad_set' AND c.effective_status = 'ACTIVE'))"
+                "WHERE coalesce(o.daily_budget, o.lifetime_budget) IS NOT NULL "
+                f"AND o.status NOT IN {OFF} AND o.effective_status <> 'GONE' AND "
+                "(o.kind = 'campaign' OR (o.kind = 'ad_set' AND "
+                f"c.status NOT IN {OFF} AND c.effective_status <> 'GONE'))"
             )
         )
     ).all()
     return (
-        {r.meta_id: r.daily_budget for r in rows},
+        {r.meta_id: r.budget for r in rows},
         {r.meta_id: r.budget_changed_at for r in rows if r.budget_changed_at},
     )
 
@@ -60,17 +67,16 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
     if account is None:
         return base
     today = now.astimezone(ZoneInfo(account.timezone)).date()
-    spend = (
-        await ctx.session.execute(
-            text(
-                "SELECT coalesce(sum(spend) FILTER (WHERE date = :d), 0), "
-                "coalesce(sum(spend) FILTER (WHERE date >= :w), 0), "
-                "coalesce(sum(spend) FILTER (WHERE date >= :m), 0) "
-                "FROM insights_daily WHERE date <= :d"
-            ),
-            {"d": today, "w": today - timedelta(days=today.weekday()), "m": today.replace(day=1)},
-        )
-    ).one()
+    periods = (
+        "SELECT coalesce(sum(spend) FILTER (WHERE date = :d), 0), "
+        "coalesce(sum(spend) FILTER (WHERE date >= :w), 0), "
+        "coalesce(sum(spend) FILTER (WHERE date >= :m), 0) FROM {} WHERE date <= :d"
+    )
+    days = {"d": today, "w": today - timedelta(days=today.weekday()), "m": today.replace(day=1)}
+    # The larger of the two: ad rows can miss deleted ads, account totals can lag.
+    by_ad = (await ctx.session.execute(text(periods.format("insights_daily")), days)).one()
+    whole = (await ctx.session.execute(text(periods.format("account_spend")), days)).one()
+    spend = [max(int(a), int(b)) for a, b in zip(by_ad, whole, strict=True)]
     committed, changed = await budgets(ctx)
     ours = await ctx.session.scalar(text("SELECT currency FROM tenants"))
     return replace(
@@ -78,9 +84,9 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
         timezone=account.timezone,
         committed=committed,
         last_budget_change=changed,
-        spend=policy.Spend(
-            int(spend[0]), int(spend[1]), int(spend[2]), account.last_synced_at
-        ),
+        spend=None
+        if account.read_failed
+        else policy.Spend(spend[0], spend[1], spend[2], account.last_synced_at),
         account=policy.AccountState(
             active=account.status == 1,
             restricted=account.status in (2, 7),

@@ -33,6 +33,7 @@ class AdObject:
     effective_status: str
     campaign_id: str | None = None
     daily_budget: int | None = None
+    lifetime_budget: int | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,10 @@ class AccountReader(Protocol):
     async def insights(
         self, token: Secret, account_id: str, since: date, until: date, currency: str
     ) -> list[Insight]: ...
+
+    async def account_spend(
+        self, token: Secret, account_id: str, since: date, until: date, currency: str
+    ) -> dict[date, int]: ...
 
 
 def act(account_id: str) -> str:
@@ -79,8 +84,8 @@ class LiveAccount(Graph):
     async def objects(self, token: Secret, account_id: str) -> list[AdObject]:
         found = []
         for kind, edge, fields in (
-            ("campaign", "campaigns", "daily_budget"),
-            ("ad_set", "adsets", "daily_budget,campaign_id"),
+            ("campaign", "campaigns", "daily_budget,lifetime_budget"),
+            ("ad_set", "adsets", "daily_budget,lifetime_budget,campaign_id"),
             ("ad", "ads", "campaign_id"),
         ):
             for o in await self.all(
@@ -97,6 +102,7 @@ class LiveAccount(Graph):
                         o["effective_status"],
                         o.get("campaign_id"),
                         int(o["daily_budget"]) if o.get("daily_budget") else None,
+                        int(o["lifetime_budget"]) if int(o.get("lifetime_budget") or 0) else None,
                     )
                 )
         return found
@@ -124,3 +130,20 @@ class LiveAccount(Graph):
             )
             for r in rows
         ]
+
+    async def account_spend(
+        self, token: Secret, account_id: str, since: date, until: date, currency: str
+    ) -> dict[date, int]:
+        """The account's own daily totals: they keep what deleted and archived ads spent."""
+        rows = await self.all(
+            token,
+            f"{act(account_id)}/insights",
+            level="account",
+            time_increment="1",
+            time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+            fields="date_start,spend",
+        )
+        return {
+            date.fromisoformat(r["date_start"]): to_minor(r.get("spend", "0"), currency)
+            for r in rows
+        }

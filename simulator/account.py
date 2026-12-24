@@ -12,6 +12,7 @@ class SimulatedAccount:
         self.info = AccountInfo(1, currency, timezone)
         self.things: dict[str, AdObject] = {}
         self.rows: list[Insight] = []
+        self.hidden: list[tuple[date, int]] = []  # spent by ads since deleted or archived
 
     def put(self, *objects: AdObject) -> None:
         self.things |= {o.id: o for o in objects}
@@ -27,12 +28,21 @@ class SimulatedAccount:
     ) -> list[Insight]:
         return [r for r in self.rows if since <= r.date <= until]
 
+    async def account_spend(
+        self, token: Secret, account_id: str, since: date, until: date, currency: str
+    ) -> dict[date, int]:
+        totals: dict[date, int] = {}
+        for day, amount in [(r.date, r.spend) for r in self.rows] + self.hidden:
+            if since <= day <= until:
+                totals[day] = totals.get(day, 0) + amount
+        return totals
+
     # the watchdog's view
     async def timezone(self, token: Secret, account_id: str) -> str:
         return self.info.timezone
 
     async def spend(self, token: Secret, account_id: str, since: date, until: date) -> int:
-        return sum(r.spend for r in self.rows if since <= r.date <= until)
+        return sum((await self.account_spend(token, account_id, since, until, "")).values())
 
     async def active_campaigns(self, token: Secret, account_id: str) -> list[str]:
         return [

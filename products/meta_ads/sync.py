@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from core import audit
+from core import alerts, audit
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import ingest
@@ -23,10 +23,12 @@ simulated_account: AccountReader | None = None
 
 UPSERT_OBJECT = text(
     "INSERT INTO ad_objects (tenant_id, account_id, kind, meta_id, name, campaign_id, status, "
-    "effective_status, daily_budget) VALUES (:t, :a, :kind, :id, :name, :campaign_id, :status, "
-    ":effective_status, :daily_budget) ON CONFLICT (tenant_id, meta_id) DO UPDATE SET "
+    "effective_status, daily_budget, lifetime_budget) VALUES (:t, :a, :kind, :id, :name, "
+    ":campaign_id, :status, :effective_status, :daily_budget, :lifetime_budget) "
+    "ON CONFLICT (tenant_id, meta_id) DO UPDATE SET "
     "name = :name, status = :status, effective_status = :effective_status, "
-    "daily_budget = :daily_budget, budget_changed_at = CASE WHEN ad_objects.daily_budget "
+    "lifetime_budget = :lifetime_budget, daily_budget = :daily_budget, "
+    "budget_changed_at = CASE WHEN ad_objects.daily_budget "
     "IS DISTINCT FROM :daily_budget THEN :now ELSE ad_objects.budget_changed_at END"
 )
 UPSERT_INSIGHT = text(
@@ -36,6 +38,23 @@ UPSERT_INSIGHT = text(
     "DO UPDATE SET spend = :spend, impressions = :impressions, frequency = :frequency, "
     "actions = CAST(:actions AS jsonb)"
 )
+
+
+async def _unreadable(app: Sessions, tenant_id: UUID, account_id: str) -> None:
+    """Until a read works again the policy treats spend as unknown. Alerts on the change."""
+    async with tenant_session(app, tenant_id) as session:
+        newly = await session.scalar(
+            text(
+                "UPDATE ad_accounts SET read_failed = true WHERE external_id = :a "
+                "AND NOT read_failed RETURNING true"
+            ),
+            {"a": account_id},
+        )
+    if newly:
+        await alerts.operator(
+            "Spend cannot be read",
+            f"Tenant {tenant_id}, account {account_id}: budget increases are blocked.",
+        )
 
 
 async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
@@ -50,12 +69,16 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
         raise ingest.NotAllowed("no account reader: live reads are off for this ad account")
 
     # All network reads happen before the transaction.
-    info = await reader.account(conn.token, account_id)
-    today = clock.astimezone(ZoneInfo(info.timezone)).date()
-    objects = await reader.objects(conn.token, account_id)
-    insights = await reader.insights(
-        conn.token, account_id, today - timedelta(days=DAYS - 1), today, info.currency
-    )
+    try:
+        info = await reader.account(conn.token, account_id)
+        today = clock.astimezone(ZoneInfo(info.timezone)).date()
+        since = today - timedelta(days=DAYS - 1)
+        objects = await reader.objects(conn.token, account_id)
+        insights = await reader.insights(conn.token, account_id, since, today, info.currency)
+        totals = await reader.account_spend(conn.token, account_id, since, today, info.currency)
+    except Exception:
+        await _unreadable(app, tenant_id, account_id)
+        raise
 
     async with tenant_session(app, tenant_id) as session:
         await session.execute(
@@ -63,7 +86,7 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
                 "INSERT INTO ad_accounts (tenant_id, external_id, status, timezone, currency, "
                 "last_synced_at) VALUES (:t, :a, :s, :z, :c, :now) "
                 "ON CONFLICT (tenant_id, external_id) DO UPDATE SET status = :s, "
-                "timezone = :z, currency = :c, last_synced_at = :now"
+                "timezone = :z, currency = :c, last_synced_at = :now, read_failed = false"
             ),
             {
                 "t": tenant_id,
@@ -113,12 +136,22 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
                     "campaign_id": o.campaign_id,
                     **seen,
                     "effective_status": o.effective_status,
+                    "lifetime_budget": o.lifetime_budget,
                 },
             )
         for gone in known.keys() - {o.id for o in objects}:
             await session.execute(
                 text("UPDATE ad_objects SET effective_status = 'GONE' WHERE meta_id = :id"),
                 {"id": gone},
+            )
+        for day, spent in totals.items():
+            await session.execute(
+                text(
+                    "INSERT INTO account_spend (tenant_id, account_id, date, spend) "
+                    "VALUES (:t, :a, :d, :s) ON CONFLICT (tenant_id, account_id, date) "
+                    "DO UPDATE SET spend = :s"
+                ),
+                {"t": tenant_id, "a": account_id, "d": day, "s": spent},
             )
         for row in insights:
             await session.execute(

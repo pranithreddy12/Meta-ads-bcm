@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from apps.watchdog.meta import Guard, LiveGuard, may_write_live
 from apps.watchdog.pause import pause_ads
-from core import audit, redact, vault
+from core import alerts, audit, redact, vault
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from simulator.account import SimulatedAccount
@@ -105,6 +105,26 @@ async def check_tenant(
     return reasons
 
 
+async def unreadable(sessions: Sessions, tenant_id: UUID) -> None:
+    """A tenant we cannot check is a tenant we are not guarding. Alerts once a day."""
+    try:
+        async with tenant_session(sessions, tenant_id) as session:
+            if await session.scalar(
+                text(
+                    "SELECT 1 FROM audit_log WHERE action = 'watchdog.unreadable' "
+                    "AND created_at > now() - interval '1 day'"
+                )
+            ):
+                return
+            await audit.record(session, tenant_id, "watchdog", "watchdog.unreadable", "")
+    except Exception:
+        log.exception("could not record the failed check for tenant %s", tenant_id)
+    await alerts.operator(
+        "Watchdog cannot read spend",
+        f"Tenant {tenant_id} is not being guarded. Check the connection and Ads Manager.",
+    )
+
+
 async def run_once(
     sessions: Sessions, simulated: Guard | None = None, now: datetime | None = None
 ) -> dict[UUID, list[str]]:
@@ -124,6 +144,7 @@ async def run_once(
             )
         except Exception:
             log.exception("watchdog check failed for tenant %s", tenant_id)
+            await unreadable(sessions, tenant_id)
     return results
 
 

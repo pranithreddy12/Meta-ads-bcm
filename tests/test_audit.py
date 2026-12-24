@@ -4,7 +4,8 @@ import io
 import json
 import logging
 from collections.abc import Callable
-from datetime import date
+from dataclasses import fields
+from datetime import UTC, date, datetime
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,14 @@ from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.vault import Secret
 from products.followup import product as followup
-from products.meta_ads.meta.account import LiveAccount
+from products.meta_ads import optimiser
+from products.meta_ads.meta.account import AdObject, LiveAccount
 from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
 from products.meta_ads.meta.write import LiveMeta, payload
 from tests.conftest import Database
 from tests.test_ads import World as AdsWorld
+from tests.test_ads import today
 from tests.test_ads import world as ads_world
 from tests.test_launch import World, world  # noqa: F401 - fixture
 
@@ -304,3 +307,69 @@ async def test_the_watchdog_honours_the_button_without_a_mandate_or_spend(
         await killswitch.engage(TenantContext(ads.tenant, session), "mel", "stop")
     await ads.guard()
     assert ads.status() == "PAUSED"
+
+
+# --- 5: all spend counts -------------------------------------------------------------------
+
+
+async def judged(ads: AdsWorld) -> Any:
+    async with tenant_session(ads.sessions["app"], ads.tenant) as session:
+        return await optimiser.snapshot(TenantContext(ads.tenant, session), datetime.now(UTC))
+
+
+@pytest.mark.parametrize("status", ["WITH_ISSUES", "IN_PROCESS", "PENDING_REVIEW"])
+async def test_a_campaign_that_is_on_counts_whatever_meta_calls_it(
+    ads: AdsWorld, status: str
+) -> None:
+    ads.meta.put(AdObject("300", "campaign", "d", "ACTIVE", status, daily_budget=7000))
+    await ads.sync()
+    assert (await judged(ads)).committed == {"100": 5000, "300": 7000}
+
+
+async def test_a_lifetime_budget_counts_in_full(ads: AdsWorld) -> None:
+    budget = {"lifetime_budget": 90_000}
+    known = {f.name for f in fields(AdObject)}
+    extra = budget if budget.keys() <= known else {}
+    ads.meta.put(AdObject("300", "campaign", "d", "ACTIVE", "ACTIVE", **extra))
+    await ads.sync()
+    assert (await judged(ads)).committed == {"100": 5000, "300": 90_000}
+
+
+async def test_spend_missing_from_the_ad_rows_still_counts(ads: AdsWorld) -> None:
+    """Meta leaves deleted and archived ads out of ad-level rows, not out of the account."""
+    ads.spend("201", 100)
+    ads.meta.hidden = [(today(), 4000)]
+    await ads.sync()
+    assert (await judged(ads)).spend.today == 4100
+
+
+async def test_unreadable_spend_blocks_increases_and_alerts_once(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ads.sync()
+    real = ads.meta.insights
+
+    async def down(*_: Any) -> Any:
+        raise httpx.HTTPError("insights are down")
+
+    monkeypatch.setattr(ads.meta, "insights", down)
+    for _ in range(2):
+        with pytest.raises(httpx.HTTPError):
+            await ads.sync()
+    assert (await judged(ads)).spend is None and len(alerts) == 1
+    monkeypatch.setattr(ads.meta, "insights", real)
+    await ads.sync()
+    assert (await judged(ads)).spend is not None
+
+
+async def test_the_watchdog_alerts_when_it_cannot_read_spend(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(*_: Any) -> int:
+        raise httpx.HTTPError("insights are down")
+
+    monkeypatch.setattr(ads.meta, "spend", down)
+    await ads.sign()
+    await ads.guard()
+    await ads.guard()
+    assert len(alerts) == 1 and "spend" in alerts[0].subject.lower()
