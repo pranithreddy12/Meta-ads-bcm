@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from celery import Celery
 
-from core import ai, redact
+from core import ai, billing, redact
 from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
@@ -29,6 +29,7 @@ celery = Celery("platform", broker=os.environ.get("REDIS_URL", "redis://localhos
 celery.conf.beat_schedule = {
     "outbox": {"task": "outbox.dispatch", "schedule": 5.0},
     "webhooks": {"task": "webhooks.meta", "schedule": 5.0},
+    "invoices": {"task": "billing.invoice", "schedule": 3600.0},
     **{
         f"{key}.{job.name}": {"task": "product.job", "schedule": job.every, "args": (key, job.name)}
         for key, product in discover().items()
@@ -64,3 +65,16 @@ def webhooks() -> int:
 @celery.task(name="product.job")  # type: ignore[untyped-decorator]
 def product_job(key: str, name: str) -> int:
     return _run(lambda relay, app: run_job(relay, app, discover(), key, name))
+
+
+@celery.task(name="billing.invoice")  # type: ignore[untyped-decorator]
+def invoice() -> None:
+    async def go() -> None:
+        console = make_sessions(os.environ["DATABASE_URL_CONSOLE"])
+        try:
+            await billing.invoice_due(console)
+        finally:
+            await console.kw["bind"].dispose()
+
+    asyncio.run(go())
+

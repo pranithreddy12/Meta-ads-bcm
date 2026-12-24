@@ -1,0 +1,7 @@
+# Starting points to test [A] (DESIGN section 14). Minor units. Ad spend is paid to Meta by the
+# client and is never billed here. "Scale" is "from" this price; agree more by hand.
+currency: USD
+plans:
+  pilot: {setup: 50000, monthly: 30000, months: 2}
+  growth: {setup: 100000, monthly: 50000}
+  scale: {setup: 250000, monthly: 100000}

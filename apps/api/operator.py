@@ -1,0 +1,114 @@
+"""The operator console (DESIGN section 12). It runs as a database role that can see how every
+client is doing but not their leads, contacts, messages or tokens."""
+
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+
+from apps.api.deps import get_console, get_sessions, operator_user
+from apps.set_mode import set_mode
+from core import billing, killswitch
+from core.db import Sessions
+from products.meta_ads import ingest
+
+router = APIRouter(prefix="/operator", dependencies=[Depends(operator_user)])
+
+# Only columns the console role is granted. AI cost is in millionths of a US dollar.
+CLIENTS = text(
+    "SELECT t.id, t.name, t.currency, "
+    "(SELECT mode FROM product_installs p WHERE p.tenant_id = t.id "
+    "AND p.product_key = 'meta_ads') AS mode, "
+    "(SELECT status FROM ad_accounts a WHERE a.tenant_id = t.id LIMIT 1) AS account_status, "
+    "(SELECT max(consecutive_errors) FROM ad_accounts a WHERE a.tenant_id = t.id) AS errors, "
+    "(SELECT max(last_synced_at) FROM ad_accounts a WHERE a.tenant_id = t.id) AS synced_at, "
+    "(SELECT count(*) FROM launches l WHERE l.tenant_id = t.id "
+    "AND l.status IN ('blocked', 'mismatch', 'failed')) AS stuck_launches, "
+    "(SELECT count(*) FROM changes c WHERE c.tenant_id = t.id "
+    "AND c.status = 'pending') AS waiting_changes, "
+    "(SELECT count(*) FROM dead_letters d WHERE d.tenant_id = t.id "
+    "AND d.created_at > now() - interval '7 days') AS dead_letters, "
+    "(SELECT count(*) FROM kill_switches k WHERE k.tenant_id = t.id AND k.active) AS stopped, "
+    "(SELECT coalesce(sum(coalesce(actual, reserved)), 0) FROM llm_usage u "
+    "WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now()))::bigint "
+    "AS ai_micro_usd, "
+    "(SELECT plan FROM subscriptions s WHERE s.tenant_id = t.id AND s.status = 'active') AS plan,"
+    " (SELECT coalesce(sum(amount_minor), 0) FROM invoices i WHERE i.tenant_id = t.id "
+    "AND i.status = 'paid')::bigint AS paid_minor, "
+    "(SELECT coalesce(sum(amount_minor), 0) FROM invoices i WHERE i.tenant_id = t.id "
+    "AND i.status = 'due')::bigint AS due_minor, "
+    "(SELECT coalesce(json_agg(json_build_object('id', i.id, 'item', i.item, "
+    "'amount_minor', i.amount_minor, 'due', i.due) ORDER BY i.due), '[]') "
+    "FROM invoices i WHERE i.tenant_id = t.id AND i.status = 'due') AS unpaid "
+    "FROM tenants t ORDER BY t.name"
+)
+
+
+@router.get("/clients")
+async def clients(console: Sessions = Depends(get_console)) -> list[dict[str, Any]]:
+    # ponytail: one query over every client, no paging; page it past a few hundred.
+    async with console() as session:
+        return [dict(r._mapping) for r in await session.execute(CLIENTS)]
+
+
+class Switch(BaseModel):
+    on: bool
+    reason: str = Field(min_length=1, max_length=500)
+    scope: Literal["global", "product", "account"] = "global"
+    target: str = Field("", max_length=100)
+
+
+@router.post("/kill-switch", status_code=204)
+async def kill_switch(body: Switch, console: Sessions = Depends(get_console)) -> None:
+    if (body.scope == "global") == bool(body.target):
+        raise HTTPException(422, "a product or account switch needs a target; global has none")
+    state = "on" if body.on else "off"
+    await killswitch.operator(console, state, body.reason, body.scope, body.target)
+
+
+class Mode(BaseModel):
+    mode: Literal["shadow", "supervised", "autopilot"]
+
+
+@router.post("/tenants/{tenant_id}/mode", status_code=204)
+async def mode(
+    tenant_id: UUID,
+    body: Mode,
+    user: str = Depends(operator_user),
+    sessions: Sessions = Depends(get_sessions),
+    console: Sessions = Depends(get_console),
+) -> None:
+    try:
+        await set_mode(console, sessions, tenant_id, body.mode, user)
+    except (ValueError, ingest.NotAllowed) as error:
+        raise HTTPException(409, str(error)) from error
+
+
+class NewPlan(BaseModel):
+    plan: Literal["pilot", "growth", "scale"] | None
+
+
+@router.put("/tenants/{tenant_id}/plan", status_code=204)
+async def plan(
+    tenant_id: UUID,
+    body: NewPlan,
+    user: str = Depends(operator_user),
+    console: Sessions = Depends(get_console),
+) -> None:
+    await billing.set_plan(console, tenant_id, body.plan, user)
+
+
+@router.post("/invoices/{invoice_id}/paid", status_code=204)
+async def paid(invoice_id: UUID, console: Sessions = Depends(get_console)) -> None:
+    async with console() as session, session.begin():
+        found = await session.scalar(
+            text(
+                "UPDATE invoices SET status = 'paid', paid_at = now() "
+                "WHERE id = :id AND status = 'due' RETURNING id"
+            ),
+            {"id": invoice_id},
+        )
+    if not found:
+        raise HTTPException(404, "not found")

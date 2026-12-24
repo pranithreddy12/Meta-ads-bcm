@@ -2,9 +2,7 @@ import hashlib
 import hmac
 import json
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
-from functools import lru_cache
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
@@ -17,7 +15,9 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from apps.api import onboarding, operator
 from apps.api.auth import current_user
+from apps.api.deps import MEMBER, OWNER, Member, get_sessions, rows
 from apps.watchdog import pause
 from core import (
     ai,
@@ -34,18 +34,25 @@ from core import (
     website,
 )
 from core.contract import TenantContext
-from core.db import Sessions, make_sessions, tenant_session
+from core.db import Sessions, tenant_session
 from core.registry import discover
-from products.meta_ads import changes, dashboard, launch, webhook
+from products.meta_ads import changes, dashboard, launch, sync, webhook
 from products.meta_ads.settings import Settings as AdsSettings
 from simulator.account import SimulatedAccount
+from simulator.login import SimulatedLogin
+from simulator.meta import SimulatedMeta
 
 redact.install()
 if os.environ.get("META_SIMULATOR") == "1":  # local runs: the button pauses the fake account
     pause.simulated = SimulatedAccount()
+    onboarding.simulated_login = SimulatedLogin()
+    sync.simulated_account = SimulatedAccount()
+    launch.simulated_writer = SimulatedMeta(sync.simulated_account)
 if os.environ.get("AI_MODE") == "live":
     ai.backend = ai.claude
 app = FastAPI(title="Automation Platform")
+app.include_router(onboarding.router)
+app.include_router(operator.router)
 
 
 @app.middleware("http")
@@ -58,46 +65,6 @@ async def scrub_replies(
     body = b"".join([part async for part in reply.body_iterator])  # type: ignore[attr-defined]
     headers = {k: v for k, v in reply.headers.items() if k != "content-length"}
     return Response(redact.redact(body.decode()), reply.status_code, headers)
-
-
-@lru_cache
-def get_sessions() -> Sessions:
-    return make_sessions(os.environ["DATABASE_URL"])
-
-
-@dataclass(frozen=True)
-class Member:
-    ctx: TenantContext
-    user: str
-    role: str
-
-
-async def member(
-    tenant_id: UUID,
-    user: str = Depends(current_user),
-    sessions: Sessions = Depends(get_sessions),
-) -> AsyncIterator[Member]:
-    """One transaction per request. A tenant you do not belong to does not exist."""
-    async with tenant_session(sessions, tenant_id) as session:
-        role = await tenancy.role_of(session, tenant_id, user)
-        if role is None:
-            raise HTTPException(404, "not found")
-        yield Member(TenantContext(tenant_id, session), user, role)
-
-
-def owner(m: Member = Depends(member, scope="function")) -> Member:
-    if m.role != "owner":
-        raise HTTPException(403, "owner only")
-    return m
-
-
-# scope="function" commits before the response is sent, so a 200 means it is saved.
-MEMBER = Depends(member, scope="function")
-OWNER = Depends(owner, scope="function")
-
-
-async def rows(m: Member, sql: str, **params: Any) -> list[dict[str, Any]]:
-    return [dict(r._mapping) for r in await m.ctx.session.execute(text(sql), params)]
 
 
 @app.get("/healthz")

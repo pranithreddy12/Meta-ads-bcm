@@ -193,3 +193,24 @@ Built on the owner's "proceed with next phase". The gate (events matched in Even
 - Unverified: the reply to the events call, the token permission it needs, and whether CRM
   events must be wrapped in `data` (we do, as the general Conversions API page shows).
 - The client's privacy policy should say that lead stages are shared with Meta.
+
+## Phase 8: onboarding, billing, operator console (2026-12-24)
+
+Gate "a new client goes live without code changes": met **against the simulator only**, by
+`tests/test_onboarding.py`. Ads can run from day four, after the 3 day warm-up.
+
+- **No payment provider is chosen** (DESIGN open decision 3). Invoices are recorded and you mark
+  them paid. No code takes money. Pricing is in `config/pricing.yaml`.
+- Invoices are not tax invoices (no tax fields), and deleting a tenant deletes them. Keep your
+  accounting records elsewhere.
+- The console has its own database role: it cannot read leads, contacts, messages or tokens.
+  Operators are the Clerk user ids in `OPERATOR_USER_IDS`.
+- A client's "Start" reaches supervised only, once. Later mode changes are the operator's.
+- A client connects only a Page their own Facebook login lists. They type the ad account id and
+  dataset id: no documented endpoint for listing them was found.
+- Budget fit: "refuse" under 10 leads a month [A] (`config/onboarding.yaml`). The suggested caps
+  include the reserve, so the daily ad budget is about the monthly budget divided by 37.
+- Not built: logo and photo upload screens, reading the website from the web app, the test lead
+  form (the client still makes one in Meta by hand), message cost and support hours per client.
+- Unverified: the whole Facebook login against Meta (dialog URL, token exchange, Page list, Page
+  subscription), and every web screen in a browser (needs a Clerk app).

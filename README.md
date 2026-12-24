@@ -67,3 +67,8 @@ Images are rendered by an installed Edge or Chromium (`RENDER_BROWSER` to choose
 To review ads from a brief, with the services up, migrated and niche packs loaded (costs money):
 
     python -m apps.preview_ads briefs/mine.yaml review.html
+
+## Self-serve setup and the operator console
+A new client signs up at the web app's root and follows the setup steps, then makes and launches
+ads under `/t/<id>/ads`. The operator uses `/operator` (see docs/RUNBOOK.md). Both need
+`DATABASE_URL_CONSOLE`.

@@ -221,7 +221,12 @@ async def test_the_app_can_look_up_a_page_route_but_never_change_one(
                 "WHERE table_name = 'webhook_routes' AND grantee LIKE 'platform_%'"
             )
         )
-        assert sorted(tuple(r) for r in held) == [("platform_app", "SELECT")]
+        # The console adds a route for a client, after their login listed the Page.
+        assert sorted(tuple(r) for r in held) == [
+            ("platform_app", "SELECT"),
+            ("platform_console", "INSERT"),
+            ("platform_console", "SELECT"),
+        ]
 
 
 def tenant_routes() -> list[tuple[str, str]]:

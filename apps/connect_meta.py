@@ -20,43 +20,52 @@ from core.db import Sessions, make_sessions, tenant_session
 PROVIDER = "meta_business"
 
 
-async def connect(
-    admin: Sessions, tenant_id: UUID, ids: dict[str, str], token: vault.Secret
-) -> None:
-    async with tenant_session(admin, tenant_id) as session:
-        ctx = TenantContext(tenant_id, session)
-        # A different ad account starts its warm-up again.
-        await session.execute(
-            text(
-                "UPDATE connections SET created_at = now() WHERE tenant_id = :t "
-                "AND provider = :p AND external_ids->>'ad_account_id' IS DISTINCT FROM :a"
-            ),
-            {"t": tenant_id, "p": PROVIDER, "a": ids["ad_account_id"]},
-        )
-        await vault.store(ctx, vault.LocalKeys.from_env(), PROVIDER, token)
-        await session.execute(
-            text(
-                "UPDATE connections SET external_ids = CAST(:i AS jsonb) "
-                "WHERE tenant_id = :t AND provider = :p"
-            ),
-            {"i": json.dumps(ids), "t": tenant_id, "p": PROVIDER},
-        )
-        # A Page already routed to another tenant is an error, not a silent takeover.
-        owner = await session.scalar(
-            text("SELECT tenant_id FROM webhook_routes WHERE external_id = :page"),
-            {"page": ids["page_id"]},
-        )
+async def route(sessions: Sessions, tenant_id: UUID, page_id: str) -> None:
+    """A Page already routed to another tenant is an error, not a silent takeover."""
+    async with tenant_session(sessions, tenant_id) as session:
+        query = text("SELECT tenant_id FROM webhook_routes WHERE external_id = :page")
+        owner = await session.scalar(query, {"page": page_id})
         if owner is None:
             await session.execute(
                 text(
                     "INSERT INTO webhook_routes (tenant_id, provider, external_id) "
-                    "VALUES (:t, 'meta', :page)"
+                    "VALUES (:t, 'meta', :page) ON CONFLICT DO NOTHING"
                 ),
-                {"t": tenant_id, "page": ids["page_id"]},
+                {"t": tenant_id, "page": page_id},
             )
-        elif owner != tenant_id:
+            owner = await session.scalar(query, {"page": page_id})
+        if owner != tenant_id:
             raise ValueError("that Page is connected to another tenant")
-        await audit.record(session, tenant_id, "operator", "meta.connected", ids["page_id"])
+
+
+async def save(
+    ctx: TenantContext, ids: dict[str, str], token: vault.Secret, actor: str
+) -> None:
+    # A different ad account starts its warm-up again.
+    await ctx.session.execute(
+        text(
+            "UPDATE connections SET created_at = now() WHERE tenant_id = :t "
+            "AND provider = :p AND external_ids->>'ad_account_id' IS DISTINCT FROM :a"
+        ),
+        {"t": ctx.tenant_id, "p": PROVIDER, "a": ids["ad_account_id"]},
+    )
+    await vault.store(ctx, vault.LocalKeys.from_env(), PROVIDER, token)
+    await ctx.session.execute(
+        text(
+            "UPDATE connections SET external_ids = CAST(:i AS jsonb) "
+            "WHERE tenant_id = :t AND provider = :p"
+        ),
+        {"i": json.dumps(ids), "t": ctx.tenant_id, "p": PROVIDER},
+    )
+    await audit.record(ctx.session, ctx.tenant_id, actor, "meta.connected", ids["page_id"])
+
+
+async def connect(
+    admin: Sessions, tenant_id: UUID, ids: dict[str, str], token: vault.Secret
+) -> None:
+    await route(admin, tenant_id, ids["page_id"])
+    async with tenant_session(admin, tenant_id) as session:
+        await save(TenantContext(tenant_id, session), ids, token, "operator")
 
 
 def main() -> None:

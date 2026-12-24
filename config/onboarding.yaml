@@ -1,0 +1,3 @@
+# Does the budget fit the goal? (DESIGN section 7) [A]
+learning_results_per_week: 50  # what an ad set needs to leave Meta's learning phase [V]
+refuse_below_leads_per_month: 10  # fewer than this cannot be called a lead campaign

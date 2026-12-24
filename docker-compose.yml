@@ -7,6 +7,7 @@ services:
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
       RELAY_DB_PASSWORD: ${RELAY_DB_PASSWORD:?set in .env}
       WATCHDOG_DB_PASSWORD: ${WATCHDOG_DB_PASSWORD:?set in .env}
+      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set in .env}
       POSTGRES_DB: platform
     ports: ["127.0.0.1:5432:5432"]
     volumes:

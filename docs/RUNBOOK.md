@@ -125,3 +125,16 @@ already points at another tenant's row: stop and investigate, do not delete it b
 The hourly `crm_events` job sends new lead stages to the dataset given to `apps.connect_meta`.
 Connections made without one send nothing; run `connect_meta` again with the dataset id.
 Set `META_TEST_EVENT_CODE` only while testing with Events Manager's Test Events tool.
+
+## Operator console
+`/operator` in the web app, for the user ids in `OPERATOR_USER_IDS`. The API and worker need
+`DATABASE_URL_CONSOLE`. On a database created before phase 8, give the role a password once
+after `python -m core.migrate`:
+
+```sql
+ALTER ROLE platform_console LOGIN PASSWORD '...';
+```
+
+## Letting a new client's ad account go live
+Self-serve setup needs no code change, but live calls still need the account in
+`META_LIVE_ALLOWED_AD_ACCOUNTS` (then restart the API, worker and watchdog).

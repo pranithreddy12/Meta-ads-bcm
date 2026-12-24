@@ -124,6 +124,22 @@ def held_back(config: PolicyConfig) -> tuple[float, float]:
     )
 
 
+def smallest_caps(daily: int, config: PolicyConfig) -> tuple[int, int]:
+    """The least daily and weekly caps that let `daily` of budget run."""
+    soon, late = held_back(config)
+    weeks = max(_worst(date(2024, 1, 1 + d), 7, config) for d in range(7))
+    return (
+        math.ceil(daily * (config.daily_overspend + soon)),
+        math.ceil(daily * (weeks + late)),
+    )
+
+
+def monthly_factor(config: PolicyConfig) -> float:
+    """How much of a monthly cap one unit of daily budget needs."""
+    months = max(_worst(date(2024, 1, 1 + d), 31, config) for d in range(7))
+    return months + held_back(config)[1]
+
+
 def reserve(total: int, config: PolicyConfig) -> int:
     """What to hold back from a week's or month's cap for `total` of daily budgets."""
     return math.ceil(total * held_back(config)[1])

@@ -88,3 +88,9 @@ You would publish 8 of 10 ads unedited.
 Preflight blocks until these hold: the Page is published, its lead ad terms are accepted, the
 ad account has a payment method, the token has every permission above, and one test lead
 (Meta's Lead Ads testing tool) has reached the CRM and been answered.
+
+## Self-serve "Connect Facebook"
+Needs, in the Meta app dashboard: Facebook Login for Business, a configuration with
+"System-user access token" and the permissions above, and `<WEB_URL>/connected` as a valid
+redirect. Set `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`, `WEB_URL` and
+`META_LIVE_READ=1`. Using it for clients outside your business needs App Review (phase 9).

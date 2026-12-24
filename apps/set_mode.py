@@ -20,7 +20,10 @@ from simulator.account import SimulatedAccount
 from simulator.meta import SimulatedMeta
 
 
-async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -> None:
+async def set_mode(
+    admin: Sessions, app: Sessions, tenant_id: UUID, mode: str, actor: str = "operator"
+) -> None:
+    """`admin` is a role that may change modes: the migrator, or the console."""
     if mode != "shadow":  # shadow only takes rights away, so nothing may hold it back
         async with tenant_session(app, tenant_id) as session:
             checks = await preflight.run(TenantContext(tenant_id, session))
@@ -44,7 +47,7 @@ async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -
                 {"t": tenant_id},
             )
         await audit.record(
-            session, tenant_id, "operator", "meta.mode", "meta_ads", after={"mode": mode}
+            session, tenant_id, actor, "meta.mode", "meta_ads", after={"mode": mode}
         )
 
 
