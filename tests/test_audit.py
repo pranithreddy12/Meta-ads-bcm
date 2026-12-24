@@ -818,3 +818,15 @@ async def test_nothing_is_written_for_three_days_after_connecting(
     later = await world.launched()
     await world.run()
     assert await world.status(later) == ("live", "")
+
+
+async def test_the_daily_health_check_tells_the_operator(
+    world: World, alerts: list[Any]  # noqa: F811
+) -> None:
+    await job(world, "health")
+    assert alerts == []
+    world.meta.broken = {"permissions": set(), "account": {"disable_reason": 1}}
+    await job(world, "health")
+    [message] = alerts
+    assert "health" in message.subject.lower()
+    assert "token_and_permissions" in message.body and "restriction" in message.body

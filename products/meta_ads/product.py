@@ -33,6 +33,7 @@ class MetaAds:
             JobSpec("generate", timedelta(seconds=15), generate.run),
             JobSpec("launch", timedelta(seconds=15), launch.run),
             JobSpec("reconcile", timedelta(minutes=15), reconcile.reconcile),
+            JobSpec("health", timedelta(days=1), preflight.health),
         ]
 
     def consumers(self) -> Mapping[str, EventHandler]:
