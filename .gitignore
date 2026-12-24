@@ -8,3 +8,9 @@ __pycache__/
 
 # celery beat
 celerybeat-schedule*
+
+# web
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo

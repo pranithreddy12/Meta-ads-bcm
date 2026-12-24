@@ -1,0 +1,131 @@
+"use client";
+
+import { SignInButton, useAuth } from "@clerk/nextjs";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+
+type Ad = { id: string; name: string; status: string; spend: number; leads: number };
+type Activity = { at: string; what: string; target: string; reason: string; mode: string | null };
+type Summary = {
+  days: number;
+  currency: string;
+  synced_at: string | null;
+  account_status: number | null;
+  spend: number;
+  leads: number;
+  qualified: number;
+  bookings: number;
+  cost_per_lead: number | null;
+  cost_per_qualified: number | null;
+  ads: Ad[];
+  activity: Activity[];
+};
+
+export default function Dashboard() {
+  const { tenantId } = useParams<{ tenantId: string }>();
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const [data, setData] = useState<Summary | null>(null);
+  const [message, setMessage] = useState("");
+
+  const call = useCallback(
+    async (path: string, init: RequestInit = {}) => {
+      const response = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/${path}`, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${await getToken()}`,
+        },
+      });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return response;
+    },
+    [tenantId, getToken],
+  );
+
+  useEffect(() => {
+    if (!isSignedIn) return;
+    call("dashboard?days=7")
+      .then((r) => r.json() as Promise<Summary>)
+      .then(setData)
+      .catch((e: Error) => setMessage(e.message));
+  }, [isSignedIn, call]);
+
+  if (!isLoaded) return <p>Loading…</p>;
+  if (!isSignedIn) return <SignInButton />;
+
+  const money = (minor: number | null) =>
+    minor === null || !data
+      ? "–"
+      : new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency }).format(
+          minor / 100,
+        );
+
+  async function pause() {
+    if (!window.confirm("Stop all automation and pause your ads?")) return;
+    try {
+      await call("kill-switches", { method: "POST", body: JSON.stringify({}) });
+      setMessage("Automation is stopped. Running ads are paused within 15 minutes.");
+    } catch (e) {
+      setMessage(`Not paused: ${(e as Error).message}. Pause in Ads Manager if it is urgent.`);
+    }
+  }
+
+  return (
+    <main>
+      <header>
+        <h1>Last 7 days</h1>
+        <button className="stop" onClick={pause}>
+          Pause everything
+        </button>
+      </header>
+      {message && <p role="status">{message}</p>}
+      {data && (
+        <>
+          {data.account_status !== null && data.account_status !== 1 && (
+            <p role="alert">Your ad account is not active. Check Ads Manager.</p>
+          )}
+          <ul className="stats">
+            <li>Spend<strong>{money(data.spend)}</strong></li>
+            <li>Leads<strong>{data.leads}</strong></li>
+            <li>Qualified leads<strong>{data.qualified}</strong></li>
+            <li>Cost per qualified lead<strong>{money(data.cost_per_qualified)}</strong></li>
+            <li>Bookings<strong>{data.bookings}</strong></li>
+          </ul>
+          <p>
+            {data.synced_at
+              ? `Updated ${new Date(data.synced_at).toLocaleString()}`
+              : "No data from Meta yet."}
+          </p>
+          <h2>Ads</h2>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr><th>Ad</th><th>Status</th><th>Spend</th><th>Leads</th></tr>
+              </thead>
+              <tbody>
+                {data.ads.map((ad) => (
+                  <tr key={ad.id}>
+                    <td>{ad.name}</td>
+                    <td>{ad.status.toLowerCase()}</td>
+                    <td>{money(ad.spend)}</td>
+                    <td>{ad.leads}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h2>What Autopilot did this week</h2>
+          {data.activity.length === 0 && <p>Nothing yet.</p>}
+          <ul>
+            {data.activity.map((item, index) => (
+              <li key={index}>
+                {new Date(item.at).toLocaleDateString()}: {item.reason}
+                {item.mode === "shadow" && " (suggestion only, nothing was changed)"}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </main>
+  );
+}
