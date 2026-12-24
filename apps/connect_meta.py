@@ -83,6 +83,7 @@ async def connect(
 ) -> None:
     await route(admin, tenant_id, ids["page_id"])
     await route(admin, tenant_id, ids["ad_account_id"], "meta_ad_account", "ad account")
+    await release_others(admin, tenant_id, [ids["page_id"], ids["ad_account_id"]])
     async with tenant_session(admin, tenant_id) as session:
         await save(TenantContext(tenant_id, session), ids, token, "operator")
 

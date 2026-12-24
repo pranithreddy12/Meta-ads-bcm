@@ -277,3 +277,13 @@ async def test_a_question_that_scoring_needs_cannot_be_left_out(
         assert reply.status_code == 422, left_out
     reply = await client.put(path, json={"keys": sorted(needed)}, headers=auth("alice"))
     assert reply.status_code == 204, reply.text
+
+
+async def test_the_command_line_lets_go_of_the_old_page_too(
+    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions]
+) -> None:
+    tenant = UUID((await business(client, "amy")).rsplit("/", 1)[1])
+    for page in (unique_page(fake), unique_page(fake)):
+        ids = {"page_id": page, "ad_account_id": "act_1", "dataset_id": "555"}
+        await connect_meta.connect(sessions["admin"], tenant, ids, vault.Secret("t"))
+    assert await routes_of(sessions) == [("meta", page), ("meta_ad_account", "act_1")]
