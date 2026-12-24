@@ -244,9 +244,7 @@ async def test_a_difference_from_the_plan_stops_before_anything_is_on(world: Wor
         made = await create(account, kind, name, spec)
         if kind is Kind.CAMPAIGN:
             obj = world.meta.objects[made]
-            world.meta.objects[made] = replace(
-                obj, details={**obj.details, "daily_budget_minor": 999_999}
-            )
+            world.account.put(replace(world.account.things[obj.id], daily_budget=999_999))
         return made
 
     world.meta.create = tampering  # type: ignore[method-assign]
@@ -378,7 +376,7 @@ async def test_hand_changes_are_reported_once_and_never_undone(world: World) -> 
     for _ in range(2):
         await reconcile.reconcile(world.sessions["app"], world.tenant)
     [(after,)] = await world.sql("SELECT after FROM audit_log WHERE action = 'reconcile.drift'")
-    assert "not running" in after["reasons"] and "9000" in after["reasons"]
+    assert "paused, not active" in after["reasons"] and "9000" in after["reasons"]
     assert world.meta.writes == writes
     assert world.account.things[campaign.id].status == "PAUSED"
 

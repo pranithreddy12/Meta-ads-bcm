@@ -30,8 +30,9 @@ async def reconcile(app: Sessions, tenant_id: UUID) -> None:
             if row.status is None or row.effective_status == "GONE":
                 found.append("it no longer exists")
             else:
-                if row.status != "ACTIVE":
-                    found.append(f"it is {row.status.lower()}, not running")
+                expected = row.spec.get("status", "ACTIVE")
+                if row.status != expected:
+                    found.append(f"it is {row.status.lower()}, not {expected.lower()}")
                 if row.now_name != row.name:
                     found.append("it was renamed")
                 budget = row.spec.get("daily_budget_minor")

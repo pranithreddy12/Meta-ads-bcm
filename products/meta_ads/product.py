@@ -4,7 +4,7 @@ from pathlib import Path
 
 from core.contract import Action, CheckResult, EventHandler, Health, JobSpec, TenantContext
 from core.registry import load_manifest
-from products.meta_ads import generate, ingest, launch, optimiser, reconcile, sync
+from products.meta_ads import changes, generate, ingest, launch, optimiser, reconcile, sync
 from products.meta_ads.settings import Settings
 
 
@@ -13,13 +13,14 @@ class MetaAds:
     settings_model = Settings
 
     def actions(self) -> Sequence[Action]:
-        return []  # nothing is written to Meta before phase 5
+        return []  # writes go through launch.py and changes.py, both behind the policy engine
 
     def jobs(self) -> Sequence[JobSpec]:
         return [
             JobSpec("backfill", timedelta(minutes=15), ingest.backfill),
             JobSpec("insights", timedelta(hours=3), sync.sync),
             JobSpec("optimise", timedelta(days=1), optimiser.optimise),
+            JobSpec("changes", timedelta(minutes=1), changes.run),
             JobSpec("generate", timedelta(seconds=15), generate.run),
             JobSpec("launch", timedelta(seconds=15), launch.run),
             JobSpec("reconcile", timedelta(minutes=15), reconcile.reconcile),

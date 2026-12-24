@@ -12,6 +12,7 @@ from products.meta_ads.meta.client import (
     VERIFY,
     AccountRestricted,
     Kind,
+    MetaError,
     MetaObject,
     MetaTimeout,
     RateLimited,
@@ -81,7 +82,44 @@ class SimulatedMeta:
         return obj.id
 
     async def get(self, kind: Kind, object_id: str) -> MetaObject:
-        return self.objects[object_id]
+        return self._current(object_id)
+
+    def _current(self, object_id: str) -> MetaObject:
+        """What the account shows wins: a hand edit, or an object not made through here."""
+        obj = self.objects.get(object_id)
+        seen = self.account.things.get(object_id) if self.account else None
+        if seen is None:
+            if obj is None:
+                raise MetaError(f"no such object: {object_id}")
+            return obj
+        details = dict(obj.details) if obj else {}
+        if seen.daily_budget is not None:
+            details["daily_budget_minor"] = seen.daily_budget
+        status = Status.ACTIVE if seen.status == "ACTIVE" else Status.PAUSED
+        return MetaObject(object_id, Kind(seen.kind), seen.name, status, details)
+
+    def _change(self, object_id: str, **changes: Any) -> None:
+        obj = self._current(object_id)
+        fault = self._write(self.owner.get(object_id, ""))
+        if object_id in self.objects:
+            self.objects[object_id] = replace(obj, **changes)
+        if self.account and object_id in self.account.things:
+            status = changes.get("status", obj.status).value.upper()
+            details = changes.get("details", obj.details)
+            self.account.put(
+                replace(
+                    self.account.things[object_id],
+                    status=status,
+                    effective_status=status,
+                    daily_budget=details.get("daily_budget_minor"),
+                )
+            )
+        if fault is Fault.TIMEOUT_AFTER_SUCCESS:
+            raise MetaTimeout(object_id)
+
+    async def set_budget(self, object_id: str, daily_budget_minor: int) -> None:
+        details = {**self._current(object_id).details, "daily_budget_minor": daily_budget_minor}
+        self._change(object_id, details=details)
 
     async def find(self, account_id: str, kind: Kind, name: str) -> list[str]:
         return [
@@ -91,9 +129,4 @@ class SimulatedMeta:
         ]
 
     async def set_status(self, object_id: str, status: Status) -> None:
-        obj = self.objects[object_id]
-        fault = self._write(self.owner[object_id])
-        self.objects[object_id] = replace(obj, status=status)
-        self._show(self.objects[object_id])
-        if fault is Fault.TIMEOUT_AFTER_SUCCESS:
-            raise MetaTimeout(object_id)
+        self._change(object_id, status=status)

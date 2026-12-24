@@ -354,7 +354,7 @@ async def _finish(
         )
 
 
-async def _count_error(app: Sessions, tenant_id: UUID, account: str, to: int | None = None) -> int:
+async def count_error(app: Sessions, tenant_id: UUID, account: str, to: int | None = None) -> int:
     async with tenant_session(app, tenant_id) as session:
         return int(
             await session.scalar(
@@ -409,10 +409,10 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             await _finish(app, tenant_id, launch["id"], "mismatch", str(error))
         except AccountRestricted:
             log.error("ad account of tenant %s is restricted: writes frozen", tenant_id)
-            await _count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
+            await count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
             await _finish(app, tenant_id, launch["id"], "blocked", "the ad account is restricted")
         except (MetaError, httpx.HTTPError) as error:
-            errors = await _count_error(app, tenant_id, account)
+            errors = await count_error(app, tenant_id, account)
             if errors >= policy.load_config().max_consecutive_errors:
                 log.error("write queue stopped for tenant %s: %s", tenant_id, error)
                 await _finish(app, tenant_id, launch["id"], "failed", str(error))
@@ -430,7 +430,7 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
                 app, tenant_id, launch["id"], "failed", "something went wrong on our side"
             )
         else:
-            await _count_error(app, tenant_id, account, 0)
+            await count_error(app, tenant_id, account, 0)
             await _finish(app, tenant_id, launch["id"], "live", None)
 
 

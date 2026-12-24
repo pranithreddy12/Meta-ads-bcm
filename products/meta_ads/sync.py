@@ -27,7 +27,7 @@ UPSERT_OBJECT = text(
     ":effective_status, :daily_budget) ON CONFLICT (tenant_id, meta_id) DO UPDATE SET "
     "name = :name, status = :status, effective_status = :effective_status, "
     "daily_budget = :daily_budget, budget_changed_at = CASE WHEN ad_objects.daily_budget "
-    "IS DISTINCT FROM :daily_budget THEN now() ELSE ad_objects.budget_changed_at END"
+    "IS DISTINCT FROM :daily_budget THEN :now ELSE ad_objects.budget_changed_at END"
 )
 UPSERT_INSIGHT = text(
     "INSERT INTO insights_daily (tenant_id, account_id, ad_id, campaign_id, date, spend, "
@@ -38,7 +38,8 @@ UPSERT_INSIGHT = text(
 )
 
 
-async def sync(app: Sessions, tenant_id: UUID) -> None:
+async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
+    clock = now or datetime.now(UTC)
     async with tenant_session(app, tenant_id) as session:
         conn = await ingest.connection(TenantContext(tenant_id, session))
     if conn is None:
@@ -50,7 +51,7 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
 
     # All network reads happen before the transaction.
     info = await reader.account(conn.token, account_id)
-    today = datetime.now(UTC).astimezone(ZoneInfo(info.timezone)).date()
+    today = clock.astimezone(ZoneInfo(info.timezone)).date()
     objects = await reader.objects(conn.token, account_id)
     insights = await reader.insights(
         conn.token, account_id, today - timedelta(days=DAYS - 1), today, info.currency
@@ -60,9 +61,9 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
         await session.execute(
             text(
                 "INSERT INTO ad_accounts (tenant_id, external_id, status, timezone, currency, "
-                "last_synced_at) VALUES (:t, :a, :s, :z, :c, now()) "
+                "last_synced_at) VALUES (:t, :a, :s, :z, :c, :now) "
                 "ON CONFLICT (tenant_id, external_id) DO UPDATE SET status = :s, "
-                "timezone = :z, currency = :c, last_synced_at = now()"
+                "timezone = :z, currency = :c, last_synced_at = :now"
             ),
             {
                 "t": tenant_id,
@@ -70,6 +71,7 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
                 "s": info.status,
                 "z": info.timezone,
                 "c": info.currency,
+                "now": clock,
             },
         )
         known = {
@@ -87,16 +89,17 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
             await session.scalars(
                 text(
                     "SELECT d.meta_id FROM desired_objects d JOIN launches l "
-                    "ON l.id = d.launch_id WHERE l.status IN ('requested', 'live')"
+                    "ON l.id = d.launch_id WHERE l.status IN ('requested', 'live') "
+                    "UNION SELECT action->>'target' FROM changes WHERE status = 'approved'"
                 )
             )
         )
         for o in objects:
-            now = {"status": o.status, "daily_budget": o.daily_budget}
-            if o.id in known and known[o.id] != now and o.id not in ours:
+            seen = {"status": o.status, "daily_budget": o.daily_budget}
+            if o.id in known and known[o.id] != seen and o.id not in ours:
                 # Not from a launch of ours, so someone else made the change.
                 await audit.record(
-                    session, tenant_id, "meta", "meta.changed", o.id, known[o.id], now
+                    session, tenant_id, "meta", "meta.changed", o.id, known[o.id], seen
                 )
             await session.execute(
                 UPSERT_OBJECT,
@@ -104,10 +107,11 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
                     "t": tenant_id,
                     "a": account_id,
                     "kind": o.kind,
+                    "now": clock,
                     "id": o.id,
                     "name": o.name,
                     "campaign_id": o.campaign_id,
-                    **now,
+                    **seen,
                     "effective_status": o.effective_status,
                 },
             )

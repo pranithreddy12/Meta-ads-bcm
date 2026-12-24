@@ -35,7 +35,7 @@ from core import (
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
-from products.meta_ads import dashboard, launch, webhook
+from products.meta_ads import changes, dashboard, launch, webhook
 from products.meta_ads.settings import Settings as AdsSettings
 
 redact.install()
@@ -453,6 +453,24 @@ async def launches(m: Member = MEMBER) -> list[dict[str, Any]]:
 @app.post("/tenants/{tenant_id}/meta-ads/launches/{launch_id}/retry", status_code=204)
 async def retry_launch(launch_id: UUID, m: Member = OWNER) -> None:
     if not await launch.retry(m.ctx, launch_id, m.user):
+        raise HTTPException(404, "not found")
+
+
+@app.get("/tenants/{tenant_id}/meta-ads/changes")
+async def pending_changes(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m,
+        "SELECT id, summary, before, action->>'daily_budget_minor' AS after, "
+        "action->>'name' AS name, expires_at FROM changes "
+        "WHERE status = 'pending' AND expires_at > now() ORDER BY created_at",
+    )
+
+
+@app.post("/tenants/{tenant_id}/meta-ads/changes/{change_id}/{step}", status_code=204)
+async def answer_change(
+    change_id: UUID, step: Literal["approve", "reject"], m: Member = OWNER
+) -> None:
+    if not await changes.answer(m.ctx, change_id, step == "approve", m.user):
         raise HTTPException(404, "not found")
 
 

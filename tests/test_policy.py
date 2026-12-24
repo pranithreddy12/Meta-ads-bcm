@@ -196,16 +196,17 @@ steps = st.lists(
     st.integers(1000, 20_000),
     st.integers(1, 9),
     st.integers(1, 6),
-    st.integers(0, 39),
+    st.lists(st.booleans(), min_size=1, max_size=40),
 )
 def test_no_sequence_of_actions_can_exceed_a_cap(
     sequence: list[tuple[str, str, int, int]],
     daily: int,
     days_per_week: int,
     weeks: int,
-    over_step: int,
+    spends: list[bool],
 ) -> None:
-    """Every day spends the whole committed budget, and one day overspends by the full factor."""
+    """Each day spends nothing or as much as Meta may: the full overspend factor, within seven
+    budgets per Sunday to Saturday week."""
     m = mandate(
         daily_cap=daily,
         # From barely one day's budget upwards, so each cap is sometimes the binding one.
@@ -216,8 +217,8 @@ def test_no_sequence_of_actions_can_exceed_a_cap(
         starts_at=NOW - timedelta(1),
         ends_at=NOW + timedelta(days=4000),
     )
-    now, committed, week, month, overspent = NOW, {}, 0, 0, False
-    for index, (name, target, budget, days) in enumerate(sequence):
+    now, committed, week, month, meta_week, day = NOW, {}, 0, 0, 0, 0
+    for name, target, budget, days in sequence:
         action = replace(RAISE, name=name, target=target, daily_budget_minor=budget)
         if name == "pause":
             action = replace(PAUSE, target=target)
@@ -238,13 +239,20 @@ def test_no_sequence_of_actions_can_exceed_a_cap(
         assert total * CONFIG.daily_overspend <= daily
 
         for _ in range(days):
-            spent = total
-            if index >= over_step and not overspent:
-                spent, overspent = int(total * CONFIG.daily_overspend), True
-            week, month = week + spent, month + spent
+            day += 1
+            today = now.astimezone(SYDNEY).date()
+            most = min(total * CONFIG.daily_overspend, total * 7 - meta_week)
+            spent = int(max(most, 0)) if spends[day % len(spends)] else 0
+            week, month, meta_week = week + spent, month + spent, meta_week + spent
             assert spent <= m.daily_cap and week <= m.weekly_cap and month <= m.monthly_cap
-            before = period(now.astimezone(SYDNEY).date())
             now += timedelta(days=1)
-            after = period(now.astimezone(SYDNEY).date())
-            week = week if before[0] == after[0] else 0
-            month = month if before[1] == after[1] else 0
+            tomorrow = now.astimezone(SYDNEY).date()
+            week = week if period(today)[0] == period(tomorrow)[0] else 0
+            month = month if period(today)[1] == period(tomorrow)[1] else 0
+            meta_week = 0 if tomorrow.weekday() == 6 else meta_week
+
+
+def test_a_week_that_spans_two_of_metas_weeks_is_counted() -> None:
+    """Monday to Saturday can use a full Sunday to Saturday allowance, and Sunday starts anew."""
+    tight = mandate(weekly_cap=RAISE.daily_budget_minor * 8)  # type: ignore[operator]
+    assert "cap:weekly" in reasons(mandate=tight)

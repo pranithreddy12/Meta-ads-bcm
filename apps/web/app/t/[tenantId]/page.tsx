@@ -6,6 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 
 type Ad = { id: string; name: string; status: string; spend: number; leads: number };
 type Activity = { at: string; what: string; target: string; reason: string; mode: string | null };
+type Change = {
+  id: string;
+  name: string;
+  summary: string;
+  before: number | null;
+  after: string | null;
+};
 type Summary = {
   days: number;
   currency: string;
@@ -26,6 +33,7 @@ export default function Dashboard() {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const [data, setData] = useState<Summary | null>(null);
   const [message, setMessage] = useState("");
+  const [waiting, setWaiting] = useState<Change[]>([]);
 
   const call = useCallback(
     async (path: string, init: RequestInit = {}) => {
@@ -47,6 +55,10 @@ export default function Dashboard() {
     call("dashboard?days=7")
       .then((r) => r.json() as Promise<Summary>)
       .then(setData)
+      .catch((e: Error) => setMessage(e.message));
+    call("meta-ads/changes")
+      .then((r) => r.json() as Promise<Change[]>)
+      .then(setWaiting)
       .catch((e: Error) => setMessage(e.message));
   }, [isSignedIn, call]);
 
@@ -70,6 +82,15 @@ export default function Dashboard() {
     }
   }
 
+  async function answer(id: string, step: "approve" | "reject") {
+    try {
+      await call(`meta-ads/changes/${id}/${step}`, { method: "POST" });
+      setWaiting((list) => list.filter((c) => c.id !== id));
+    } catch (e) {
+      setMessage(`Not saved: ${(e as Error).message}`);
+    }
+  }
+
   return (
     <main>
       <header>
@@ -83,6 +104,23 @@ export default function Dashboard() {
         <>
           {data.account_status !== null && data.account_status !== 1 && (
             <p role="alert">Your ad account is not active. Check Ads Manager.</p>
+          )}
+          {waiting.length > 0 && (
+            <>
+              <h2>Waiting for your approval</h2>
+              <ul>
+                {waiting.map((c) => (
+                  <li key={c.id}>
+                    {c.name === "pause"
+                      ? "Pause"
+                      : `Daily budget ${money(c.before)} → ${money(Number(c.after))}`}
+                    : {c.summary}{" "}
+                    <button onClick={() => answer(c.id, "approve")}>Approve</button>{" "}
+                    <button onClick={() => answer(c.id, "reject")}>Reject</button>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           <ul className="stats">
             <li>Spend<strong>{money(data.spend)}</strong></li>

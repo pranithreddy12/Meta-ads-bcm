@@ -1,4 +1,4 @@
-"""Shadow optimiser: proposes, asks the policy engine, records. There is no execute path."""
+"""Once a day: propose, ask the policy engine, record, and queue what may be done."""
 
 import json
 from dataclasses import asdict, replace
@@ -161,6 +161,8 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
 
 
 async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
+    from products.meta_ads import changes  # it needs snapshot() from here
+
     now = now or datetime.now(UTC)
     async with tenant_session(app, tenant_id) as session:
         ctx = TenantContext(tenant_id, session)
@@ -174,9 +176,13 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
         state = await snapshot(ctx, now)
         config, thresholds = policy.load_config(), rules.load_thresholds()
         today = now.astimezone(ZoneInfo(account.timezone)).date()
+        mode = policy.effective_mode(state)
+        if state.mandate:  # never propose a bigger step than the client signed for
+            step = min(thresholds.step_pct, state.mandate.max_step_pct)
+            thresholds = thresholds.model_copy(update={"step_pct": step})
         for campaign in await campaigns(ctx, today, account.timezone):
             for p in rules.propose(campaign, settings.target_cpl_minor, thresholds):
-                verdict = None
+                verdict, queued = None, None
                 if p.action:
                     action = ProposedAction(
                         name=p.action,
@@ -188,19 +194,25 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
                         offer=settings.offer,
                         locations=tuple(settings.locations),
                     )
-                    answer = policy.evaluate(action, state, config)
+                    # Would it pass if clicked? Only then is it worth asking for a click.
+                    clicked = replace(state, approved_hash=policy.action_hash(action))
+                    answer = policy.evaluate(action, clicked, config)
+                    changes_something = p.action == "pause" or p.new_budget != campaign.daily_budget
+                    wanted = isinstance(answer, Allowed) and changes_something
+                    if wanted and mode in ("supervised", "autopilot"):
+                        queued = action
                     verdict = {
                         "allowed": isinstance(answer, Allowed),
                         **asdict(answer),
                     }
                 before = campaign.daily_budget if p.action == "set_budget" else None
-                await session.execute(
+                decision_id = await session.scalar(
                     text(
                         "INSERT INTO decisions (tenant_id, rule, target, day, inputs, before, "
                         "after, reason, verdict, mandate_version, mode) VALUES (:t, :rule, "
                         ":target, :day, CAST(:inputs AS jsonb), CAST(:before AS jsonb), "
                         "CAST(:after AS jsonb), :reason, CAST(:verdict AS jsonb), :v, :mode) "
-                        "ON CONFLICT (tenant_id, target, rule, day) DO NOTHING"
+                        "ON CONFLICT (tenant_id, target, rule, day) DO NOTHING RETURNING id"
                     ),
                     {
                         "t": tenant_id,
@@ -219,6 +231,10 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
                         "reason": p.reason,
                         "verdict": json.dumps(verdict, default=str),
                         "v": state.mandate.version if state.mandate else None,
-                        "mode": policy.effective_mode(state),
+                        "mode": mode,
                     },
                 )
+                if queued and decision_id:
+                    assert mode
+                    expires = now + timedelta(hours=thresholds.approval_hours)
+                    await changes.queue(ctx, decision_id, queued, before, p.reason, mode, expires)

@@ -242,3 +242,6 @@ class LiveMeta:
 
     async def set_status(self, object_id: str, status: Status) -> None:
         await self._post(_number(object_id), {"status": status.value.upper()})
+
+    async def set_budget(self, object_id: str, daily_budget_minor: int) -> None:
+        await self._post(_number(object_id), {"daily_budget": str(daily_budget_minor)})

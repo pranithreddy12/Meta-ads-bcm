@@ -14,3 +14,4 @@ quality_drop: 0.5
 quality_min_leads: 5
 anomaly_multiple: 2
 anomaly_min_days: 3
+approval_hours: 24  # a supervised change nobody clicks is dropped

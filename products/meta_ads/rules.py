@@ -24,6 +24,7 @@ class Thresholds(BaseModel):
     quality_min_leads: int
     anomaly_multiple: float
     anomaly_min_days: int
+    approval_hours: int = 24
 
 
 def load_thresholds(path: Path = Path("config/optimiser.yaml")) -> Thresholds:
