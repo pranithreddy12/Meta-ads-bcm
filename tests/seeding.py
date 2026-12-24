@@ -13,7 +13,7 @@ from core.db import Sessions
 
 MARK = "other-tenants-secret"
 # Where a column's check constraint needs more than its first allowed value.
-FIXED = {("kill_switches", "scope"): "tenant"}
+FIXED = {("kill_switches", "scope"): "tenant", ("product_installs", "product_key"): "meta_ads"}
 # Has a tenant_id but no row security: it is how a Meta Page finds its tenant.
 ROUTING = {"webhook_routes"}
 

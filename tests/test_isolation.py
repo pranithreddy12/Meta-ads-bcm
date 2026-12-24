@@ -3,11 +3,18 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from fastapi.routing import APIRoute
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from apps.api.main import app
+from apps.set_mode import set_mode
+from core import email
 from core.db import Sessions, tenant_session
+from products.meta_ads import preflight
 from tests.seeding import MARK, Catalogue, seed, snapshot
+from tests.test_api import auth, client, make_tenant  # noqa: F401 - fixture
 
 # tenants is isolated on id; the rest are global by design.
 GLOBAL_TABLES = {"alembic_version", "tenants", "deletion_log", "niche_pack_versions",
@@ -212,3 +219,135 @@ async def test_the_app_can_look_up_a_page_route_but_never_change_one(
             )
         )
         assert sorted(tuple(r) for r in held) == [("platform_app", "SELECT")]
+
+
+def tenant_routes() -> list[tuple[str, str]]:
+    """Every endpoint that names a tenant, read from the app so a new one is tested too."""
+    return sorted(
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and "{tenant_id}" in route.path
+        for method in route.methods
+    )
+
+
+# What each other id in a path points at, and a value for each word in one.
+IDS = {"claim_id": "claims", "lead_id": "leads", "switch_id": "kill_switches",
+       "creative_id": "creatives", "launch_id": "launches", "change_id": "changes"}
+WORDS = {"step": "approve", "key": "offer", "product_key": "meta_ads"}
+BODIES: dict[str, Any] = {
+    "/tenants/{tenant_id}/leads/{lead_id}/stage": {"stage": "won"},
+}
+
+
+def filled(path: str, tenant: str, ids: dict[str, Any]) -> str:
+    for name in re.findall(r"\{(\w+)\}", path):
+        if name == "tenant_id":
+            part = tenant
+        else:
+            part = str(ids[IDS[name]]) if name in IDS else WORDS[name]
+        path = path.replace("{" + name + "}", part)
+    return path
+
+
+async def two_owners(
+    client: AsyncClient,  # noqa: F811
+    sessions: dict[str, Sessions]
+) -> tuple[str, str, Catalogue, dict[str, Any]]:
+    a = await make_tenant(client, "user_a", "Ours")
+    b = await make_tenant(client, "user_b", "Theirs")
+    catalogue = await Catalogue.read(sessions["admin"])
+    ids = await seed(sessions["admin"], catalogue, UUID(b))
+    return a, b, catalogue, ids
+
+
+async def test_no_endpoint_opens_another_tenants_door(
+    client: AsyncClient,  # noqa: F811
+    sessions: dict[str, Sessions]
+) -> None:
+    _, b, catalogue, ids = await two_owners(client, sessions)
+    before = await snapshot(sessions["admin"], catalogue, UUID(b))
+    routes = tenant_routes()
+    assert len(routes) >= 30
+    for method, path in routes:
+        response = await client.request(
+            method, filled(path, b, ids), json=BODIES.get(path), headers=auth("user_a")
+        )
+        assert response.status_code == 404, f"{method} {path}: {response.status_code}"
+    assert await snapshot(sessions["admin"], catalogue, UUID(b)) == before
+
+
+async def test_no_endpoint_reaches_another_tenants_objects_through_our_own(
+    client: AsyncClient,  # noqa: F811
+    sessions: dict[str, Sessions]
+) -> None:
+    a, b, catalogue, ids = await two_owners(client, sessions)
+    before = await snapshot(sessions["admin"], catalogue, UUID(b))
+    theirs = [MARK, b, *(str(v) for v in ids.values() if isinstance(v, UUID))]
+    for method, path in tenant_routes():
+        named = [n for n in re.findall(r"\{(\w+)\}", path) if n in IDS]
+        # Writes are only tried where they name their object: the rest would act on our own.
+        if method != "GET" and not named:
+            continue
+        response = await client.request(
+            method, filled(path, a, ids), json=BODIES.get(path), headers=auth("user_a")
+        )
+        if named:
+            assert response.status_code in (404, 409), f"{method} {path}: {response.text}"
+        leaked = [word for word in theirs if word in response.text]
+        assert not leaked, f"{method} {path} showed {leaked}"
+    assert await snapshot(sessions["admin"], catalogue, UUID(b)) == before
+
+
+async def test_a_plan_of_another_tenant_cannot_be_launched(
+    client: AsyncClient,  # noqa: F811
+    sessions: dict[str, Sessions]
+) -> None:
+    a, b, catalogue, ids = await two_owners(client, sessions)
+    before = await snapshot(sessions["admin"], catalogue, UUID(b))
+    response = await client.post(
+        f"/tenants/{a}/meta-ads/launches",
+        json={"plan_id": str(ids["ad_plans"]), "daily_budget": 5000},
+        headers=auth("user_a"),
+    )
+    assert response.status_code in (404, 409, 422), response.text
+    assert MARK not in response.text
+    assert await snapshot(sessions["admin"], catalogue, UUID(b)) == before
+
+
+async def test_an_unsubscribe_link_cannot_be_turned_on_another_tenants_contact(
+    client: AsyncClient,  # noqa: F811
+    sessions: dict[str, Sessions], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UNSUBSCRIBE_SECRET", "x" * 32)
+    a, b, catalogue, ids = await two_owners(client, sessions)
+    before = await snapshot(sessions["admin"], catalogue, UUID(b))
+    contact = ids["contacts"]
+    for tenant, signed_for in ((b, a), (a, a)):
+        signature = email.unsubscribe_signature(UUID(signed_for), contact)
+        await client.post(f"/u/{tenant}/{contact}/{signature}")
+    assert await snapshot(sessions["admin"], catalogue, UUID(b)) == before
+    async with sessions["admin"]() as session:
+        assert not await session.scalar(
+            text("SELECT count(*) FROM suppressions WHERE tenant_id = :t"), {"t": a}
+        )
+
+
+async def test_an_operator_step_for_one_tenant_leaves_the_others_alone(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """set_mode writes with the migrator's role, which row security may not hold back."""
+    a, b = tenants
+    catalogue = await Catalogue.read(sessions["admin"])
+    await seed(sessions["admin"], catalogue, a)
+    await seed(sessions["admin"], catalogue, b)
+    async with sessions["admin"]() as session, session.begin():
+        await session.execute(text("UPDATE ad_accounts SET consecutive_errors = 3"))
+    before = await snapshot(sessions["admin"], catalogue, b)
+
+    async def passes(_ctx: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(preflight, "run", passes)
+    await set_mode(sessions["admin"], sessions["app"], a, "shadow")
+    assert await snapshot(sessions["admin"], catalogue, b) == before

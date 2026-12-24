@@ -36,7 +36,11 @@ async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -
         if not found:
             raise ValueError("Meta Ads is not installed for that tenant")
         # The operator has looked: a write queue stopped by errors starts again.
-        await session.execute(text("UPDATE ad_accounts SET consecutive_errors = 0"))
+        # Named: the migrator's role may not be held back by row security.
+        await session.execute(
+            text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE tenant_id = :t"),
+            {"t": tenant_id},
+        )
         await audit.record(
             session, tenant_id, "operator", "meta.mode", "meta_ads", after={"mode": mode}
         )
