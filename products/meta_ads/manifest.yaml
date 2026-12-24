@@ -1,0 +1,7 @@
+key: meta_ads
+version: 1
+needs_connections: [meta_business]
+needs_brain_fields: [offer, audience, locations, claims, brand_kit]
+publishes: [lead.created, campaign.launched, spend.recorded]
+consumes: [lead.stage_changed, mandate.updated]
+meters: [managed_ad_spend, ai_cost]
