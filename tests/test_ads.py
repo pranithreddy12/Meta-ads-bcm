@@ -106,6 +106,8 @@ async def world(
     await install(sessions["app"], a, discover()["meta_ads"])
     ids = {"page_id": f"p{a}", "ad_account_id": "act_1"}
     await connect(sessions["admin"], a, ids, vault.Secret("sim"))
+    async with sessions["admin"]() as session, session.begin():  # the warm-up is over
+        await session.execute(text("UPDATE connections SET created_at = now() - interval '4 days'"))
     yield made
 
 

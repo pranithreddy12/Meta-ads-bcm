@@ -55,6 +55,7 @@ class Client:
         ids = {"page_id": str(100 + n), "ad_account_id": f"act_{n + 1}",
                "consent_key": "ok", "consent_text": "You may email me."}
         await connect(sessions["admin"], w.tenant, ids, vault.Secret("sim"))
+        await w.sql("UPDATE connections SET created_at = now() - interval '4 days'")
         await load_packs(sessions["admin"])
         for key, value in (("privacy_url", "https://x.example/p"),
                            ("booking_link", "https://x.example/b"),

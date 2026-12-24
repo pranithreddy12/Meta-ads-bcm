@@ -8,3 +8,4 @@ max_consecutive_errors: 3
 write_pace_seconds: 2
 max_spend_data_age_minutes: 240
 approval_ttl_minutes: 5
+warmup_days: 3  # read-only after an ad account is connected; stops still work

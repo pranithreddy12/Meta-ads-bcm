@@ -153,6 +153,7 @@ async def world(
     ids = {"page_id": "77", "ad_account_id": "act_1", "consent_key": "ok",
            "consent_text": "You may email me."}
     await connect(sessions["admin"], a, ids, vault.Secret("sim"))
+    await made.sql("UPDATE connections SET created_at = now() - interval '4 days'")
     await load_packs(sessions["admin"])
     for key, value in (("privacy_url", "https://x.example/p"),
                        ("booking_link", "https://x.example/b"),

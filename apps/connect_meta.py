@@ -24,6 +24,14 @@ async def connect(
 ) -> None:
     async with tenant_session(admin, tenant_id) as session:
         ctx = TenantContext(tenant_id, session)
+        # A different ad account starts its warm-up again.
+        await session.execute(
+            text(
+                "UPDATE connections SET created_at = now() WHERE tenant_id = :t "
+                "AND provider = :p AND external_ids->>'ad_account_id' IS DISTINCT FROM :a"
+            ),
+            {"t": tenant_id, "p": PROVIDER, "a": ids["ad_account_id"]},
+        )
         await vault.store(ctx, vault.LocalKeys.from_env(), PROVIDER, token)
         await session.execute(
             text(

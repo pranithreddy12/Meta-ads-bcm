@@ -79,6 +79,13 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
     spend = [max(int(a), int(b)) for a, b in zip(by_ad, whole, strict=True)]
     committed, changed = await budgets(ctx)
     ours = await ctx.session.scalar(text("SELECT currency FROM tenants"))
+    since = await ctx.session.scalar(
+        text(
+            "SELECT created_at FROM connections "
+            "WHERE provider = 'meta_business' AND status = 'active'"
+        )
+    )
+    warmup = timedelta(days=policy.load_config().warmup_days)
     return replace(
         base,
         timezone=account.timezone,
@@ -92,6 +99,7 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
             restricted=account.status in (2, 7),
             consecutive_errors=account.consecutive_errors,
             currency_differs=account.currency != ours,
+            warming_up=since is None or now < since + warmup,
         ),
         writes_today=await ctx.session.scalar(
             text("SELECT count(*) FROM audit_log WHERE action = 'meta.write' AND created_at >= :d"),

@@ -31,6 +31,7 @@ class PolicyConfig(BaseModel):
     approval_ttl_minutes: int
     write_pace_seconds: float = 2
     weekly_spend_multiple: float = 7
+    warmup_days: int = 3
 
 
 def load_config(path: Path = Path("config/policy.yaml")) -> PolicyConfig:
@@ -54,6 +55,7 @@ class AccountState:
     consecutive_errors: int
     # Caps are in the tenant's currency and spend is in the account's. Nothing converts.
     currency_differs: bool = False
+    warming_up: bool = False  # read-only for the first days after connecting
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,8 @@ def _reasons(
     if s.account is not None:
         if s.account.currency_differs:
             reasons.append("account:currency_differs")
+        if s.account.warming_up:
+            reasons.append("account:warming_up")
         if not s.account.active:
             reasons.append("account:inactive")
         if s.account.consecutive_errors >= config.max_consecutive_errors:

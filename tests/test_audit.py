@@ -22,6 +22,7 @@ from core import alerts as alerts_module
 from core import crm, killswitch, niche, redact
 from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
+from core.registry import discover
 from core.vault import Secret
 from products.followup import product as followup
 from products.meta_ads import launch, optimiser, reconcile, sync
@@ -792,3 +793,28 @@ async def test_the_privacy_link_check_stays_outside_our_network(
     client = LiveMeta(Secret(FAKE), "77", httpx.MockTransport(answer))
     assert await client.url_works(url) is works
     assert set(asked) <= {"93.184.216.34"}
+
+
+# --- warm-up, daily health check, rejected ads ---------------------------------------------
+
+
+async def job(world: World, name: str) -> None:  # noqa: F811
+    jobs = {j.name: j for j in discover()["meta_ads"].jobs()}
+    await jobs[name].run(world.sessions["app"], world.tenant)
+
+
+async def test_nothing_is_written_for_three_days_after_connecting(
+    world: World,  # noqa: F811
+) -> None:
+    await world.sign()
+    await world.sql("UPDATE connections SET created_at = now() - interval '2 days'")
+    early = await world.launched()
+    await world.run()
+    status, error = await world.status(early)
+    assert status == "blocked" and "account:warming_up" in error
+    assert world.meta.writes == 0
+
+    await world.sql("UPDATE connections SET created_at = now() - interval '73 hours'")
+    later = await world.launched()
+    await world.run()
+    assert await world.status(later) == ("live", "")
