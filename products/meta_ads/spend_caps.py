@@ -69,10 +69,12 @@ def _may_write(state: policy.Snapshot) -> bool:
     )
 
 
-async def _left(state: policy.Snapshot) -> int:
+def _left(state: policy.Snapshot, total: int) -> int:
+    """What the month still allows, less the reserve for what cannot be seen yet."""
     if state.spend is None or state.mandate is None:
         raise Failed("this month's spend cannot be read")
-    return max(state.mandate.monthly_cap - state.spend.month, 0)
+    held = policy.reserve(total, policy.load_config())
+    return max(state.mandate.monthly_cap - state.spend.month - held, 0)
 
 
 async def apply(
@@ -159,7 +161,7 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
                 tenant_id,
                 client,
                 ours,
-                await _left(state),
+                _left(state, sum(c.budget for c in ours)),
                 sum(c.budget for c in ours),
                 account.currency,
                 any(k.matches("meta_ads", account.external_id) for k in state.kill_switches or ()),
@@ -208,7 +210,8 @@ async def make_room(
         ours = await _campaigns(ctx)
         account = await optimiser.account_row(ctx)
     state = await _state(app, tenant_id, now)
-    left, total = await _left(state), budget + sum(c.budget for c in ours)
+    total = budget + sum(c.budget for c in ours)
+    left = _left(state, total)
     if ours:
         await apply(app, tenant_id, client, ours, left, total, account.currency, False)
     return share(left, budget, total)

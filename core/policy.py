@@ -1,10 +1,12 @@
 """Deny by default. evaluate() is pure: whatever the caller could not load is None, and None
 denies. Pauses are the exception: only shadow/supervised mode and a restricted account stop one.
 
-Caps are guaranteed for committed budget with overspend headroom, not for actual spend."""
+Caps are guaranteed for committed budget with overspend headroom, not for actual spend. Part of
+each cap is also held back for what is spent before it can be seen."""
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
@@ -32,6 +34,8 @@ class PolicyConfig(BaseModel):
     write_pace_seconds: float = 2
     weekly_spend_multiple: float = 7
     warmup_days: int = 3
+    report_lag_hours: float = 24
+    check_minutes: float = 15
 
 
 def load_config(path: Path = Path("config/policy.yaml")) -> PolicyConfig:
@@ -110,6 +114,21 @@ def _worst(start: date, days: int, config: PolicyConfig) -> float:
     return total
 
 
+def held_back(config: PolicyConfig) -> tuple[float, float]:
+    """Days of a daily budget to hold back for today, and for a week or month. Reporting a day
+    late cannot be held for inside a day, so today only covers the time between checks."""
+    between = config.check_minutes / 1440
+    return (
+        config.daily_overspend * between,
+        config.daily_overspend * (config.report_lag_hours / 24 + between),
+    )
+
+
+def reserve(total: int, config: PolicyConfig) -> int:
+    """What to hold back from a week's or month's cap for `total` of daily budgets."""
+    return math.ceil(total * held_back(config)[1])
+
+
 def _cap_reasons(
     action: ProposedAction, s: Snapshot, m: Mandate, config: PolicyConfig
 ) -> list[str]:
@@ -124,8 +143,9 @@ def _cap_reasons(
     today = s.now.astimezone(ZoneInfo(s.timezone)).date()
     next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
     f = config.daily_overspend
+    soon, late = held_back(config)
     reasons = []
-    if total * f > m.daily_cap or s.spend.today > m.daily_cap:
+    if total * (f + soon) > m.daily_cap or s.spend.today > m.daily_cap:
         reasons.append("cap:daily")
     for name, spent, cap, days_left, full, first_weekdays in (
         ("weekly", s.spend.week, m.weekly_cap, 7 - today.weekday(), 7, (0,)),  # a Monday
@@ -133,7 +153,8 @@ def _cap_reasons(
     ):
         # Both the rest of this period and any later full one must fit. 2024-01-01 is a Monday.
         later = max(_worst(date(2024, 1, 1 + d), full, config) for d in first_weekdays)
-        if max(spent + total * _worst(today, days_left, config), total * later) > cap:
+        worst = max(spent + total * _worst(today, days_left, config), total * later)
+        if worst + total * late > cap:
             reasons.append(f"cap:{name}")
     return reasons
 

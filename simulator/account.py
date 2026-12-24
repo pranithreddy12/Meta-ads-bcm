@@ -50,6 +50,15 @@ class SimulatedAccount:
             o.id for o in self.things.values() if o.kind == "campaign" and o.status == "ACTIVE"
         ]
 
+    async def daily_budgets(self, token: Secret, account_id: str) -> int:
+        on = {o.id: o for o in self.things.values() if o.status == "ACTIVE"}
+        return sum(
+            o.daily_budget or 0
+            for o in on.values()
+            if o.kind == "campaign"
+            or (o.kind == "ad_set" and (c := on.get(o.campaign_id or "")) and not c.daily_budget)
+        )
+
     async def daily_spend(
         self, token: Secret, account_id: str, since: date, until: date
     ) -> dict[str, dict[date, int]]:

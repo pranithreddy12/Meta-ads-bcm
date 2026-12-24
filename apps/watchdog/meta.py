@@ -24,6 +24,8 @@ class Guard(Protocol):
 
     async def active_campaigns(self, token: Secret, account_id: str) -> list[str]: ...
 
+    async def daily_budgets(self, token: Secret, account_id: str) -> int: ...
+
     async def daily_spend(
         self, token: Secret, account_id: str, since: date, until: date
     ) -> dict[str, dict[date, int]]: ...
@@ -72,25 +74,44 @@ class LiveGuard:
         )
         return int(sum(Decimal(r["spend"]) for r in data["data"]) * 100)
 
-    async def active_campaigns(self, token: Secret, account_id: str) -> list[str]:
-        found: list[str] = []
+    async def _list(self, token: Secret, path: str, fields: str) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
         after = ""
         for _ in range(50):
             data = await self._call(
-                "GET",
-                token,
-                f"{_act(account_id)}/campaigns",
-                fields="id,status",
-                **({"after": after} if after else {}),
+                "GET", token, path, fields=fields, **({"after": after} if after else {})
             )
-            found += [c["id"] for c in data["data"] if c["status"] == "ACTIVE"]
+            found += data["data"]
             cursor = data.get("paging", {}).get("cursors", {}).get("after", "")
             if not data["data"] or not cursor or cursor == after:
-                break
+                return found
             after = cursor
-        else:  # a short list must not read as "everything is paused"
-            raise httpx.HTTPError("too many pages of campaigns")
-        return found
+        # A short list must not read as "everything is paused".
+        raise httpx.HTTPError("too many pages")
+
+    async def active_campaigns(self, token: Secret, account_id: str) -> list[str]:
+        found = await self._list(token, f"{_act(account_id)}/campaigns", "id,status")
+        return [c["id"] for c in found if c["status"] == "ACTIVE"]
+
+    async def daily_budgets(self, token: Secret, account_id: str) -> int:
+        """What is running may spend each day. A budget sits on the campaign or its ad sets."""
+        # ponytail: lifetime budgets have no daily figure and are not reserved for.
+        campaigns = await self._list(
+            token, f"{_act(account_id)}/campaigns", "id,status,daily_budget"
+        )
+        running = {c["id"]: c.get("daily_budget") for c in campaigns if c["status"] == "ACTIVE"}
+        total = sum(int(budget) for budget in running.values() if budget)
+        if all(running.values()):
+            return total
+        ad_sets = await self._list(
+            token, f"{_act(account_id)}/adsets", "id,status,campaign_id,daily_budget"
+        )
+        return total + sum(
+            int(a["daily_budget"])
+            for a in ad_sets
+            if a["status"] == "ACTIVE" and a.get("daily_budget")
+            and a["campaign_id"] in running and not running[a["campaign_id"]]
+        )
 
     async def daily_spend(
         self, token: Secret, account_id: str, since: date, until: date

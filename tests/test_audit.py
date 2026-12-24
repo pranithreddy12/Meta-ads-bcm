@@ -390,9 +390,10 @@ async def test_each_campaign_we_create_carries_a_meta_spend_cap(world: World) ->
     assert (await world.status(launch_id))[0] == "live"
     [(spec,)] = await world.sql("SELECT spec FROM desired_objects WHERE kind = 'campaign'")
     [campaign] = world.made(Kind.CAMPAIGN)
-    assert spec.get("spend_cap_minor") == campaign.details.get("spend_cap_minor") == 700_000
+    held = 700_000 - 8842  # the reserve for late reporting
+    assert spec.get("spend_cap_minor") == campaign.details.get("spend_cap_minor") == held
     sent = payload(Kind.CAMPAIGN, "n", spec, "1")
-    assert sent["spend_cap"] == "700000"
+    assert sent["spend_cap"] == str(held)
 
 
 # --- 7: the form and the ad category -------------------------------------------------------

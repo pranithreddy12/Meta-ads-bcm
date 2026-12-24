@@ -2,3 +2,8 @@
 # over the days it spent in the previous week, and needs at least this many of them.
 spike_multiple: 2
 spike_min_days: 3
+# [A] The reserve: running daily budgets x overspend x (reporting delay + time between checks).
+# For today's cap only the time between checks counts: a day's delay cannot be held for a day.
+overspend: 1.75
+report_lag_hours: 24
+check_minutes: 15

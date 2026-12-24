@@ -1,12 +1,14 @@
 """Independent spend guard: python -m apps.watchdog.main
 
-Its own process, database role and Meta client. It pauses when spend reaches a mandate cap, when a
-campaign spends far above its usual pace, or when a kill switch covers the account:
-the client's "Pause everything", or the operator's for the platform, this product or the account.
+Its own process, database role and Meta client. It pauses when spend comes within a safety
+reserve of a mandate cap, when a campaign spends far above its usual pace, or when a kill switch
+covers the account: the client's "Pause everything", or the operator's for the platform, this
+product or the account.
 It never unpauses."""
 
 import asyncio
 import logging
+import math
 import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -87,12 +89,18 @@ async def check_tenant(
 
     reasons: list[str] = []
     today = now.astimezone(ZoneInfo(await guard.timezone(token, account_id))).date()
-    for name, since, cap in (
-        ("daily", today, mandate.daily_cap),
-        ("weekly", today - timedelta(days=today.weekday()), mandate.weekly_cap),
-        ("monthly", today.replace(day=1), mandate.monthly_cap),
+    # Stop short of each cap by what can be spent before it shows up here.
+    rules = thresholds()
+    budgets = await guard.daily_budgets(token, account_id)
+    between = rules["check_minutes"] / 1440
+    late = rules["report_lag_hours"] / 24 + between
+    for name, since, cap, unseen_days in (
+        ("daily", today, mandate.daily_cap, between),
+        ("weekly", today - timedelta(days=today.weekday()), mandate.weekly_cap, late),
+        ("monthly", today.replace(day=1), mandate.monthly_cap, late),
     ):
-        if await guard.spend(token, account_id, since, today) >= cap:
+        held = math.ceil(budgets * rules["overspend"] * unseen_days)
+        if await guard.spend(token, account_id, since, today) >= cap - held:
             reasons.append(f"cap_{name}")
     spiking = await spikes(guard, token, account_id, today)
     if not reasons and not spiking:

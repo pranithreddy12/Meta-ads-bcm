@@ -92,10 +92,10 @@ class Client:
                 k=key, v=json.dumps(value),
             )
         # Caps from barely enough to roomy, so each of the three binds for somebody.
-        weekly = BUDGET * self.random.randint(9, 16)
+        weekly = BUDGET * self.random.randint(11, 18)  # 10.5 budgets is the least a launch fits
         await w.sign(
             daily_cap=BUDGET * self.random.choice((2, 3, 4)),
-            weekly_cap=max(weekly, BUDGET * 9),
+            weekly_cap=weekly,
             monthly_cap=max(weekly, BUDGET * self.random.randint(36, 70)),
             mode="autopilot",
             ends_at=datetime.now(UTC) + timedelta(days=400),
@@ -317,7 +317,7 @@ async def test_the_watchdog_bounds_the_overshoot_in_a_hostile_market(
     for client, _, over in breaches:
         # What can be spent unseen: the reporting delay, plus one gap between watchdog checks.
         biggest = max(client.market.spent(d, d) for _, d in client.market.truth)
-        allowed = biggest * (HOSTILE.report_lag_days + 1 / len(TICKS))
+        allowed = biggest * (HOSTILE.report_lag_days + 1 / len(TICKS))  # less, with the reserve
         for name, by in over.items():
             worst[name] = max(worst[name], by)
             assert by <= allowed, f"client {client.n}: {name} cap over by {by}, {allowed} unseen"

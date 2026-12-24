@@ -369,6 +369,9 @@ class Asked:
     async def spend(self, *_: Any) -> int:
         return 0
 
+    async def daily_budgets(self, *_: Any) -> int:
+        return 0
+
     async def daily_spend(self, *_: Any) -> dict[str, Any]:
         return {}
 

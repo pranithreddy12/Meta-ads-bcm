@@ -12,6 +12,9 @@ import pytest
 from sqlalchemy import text
 
 from apps.set_mode import set_mode
+from apps.watchdog import main as watchdog
+from apps.watchdog.meta import LiveGuard
+from core import policy
 from core.contract import CheckResult, TenantContext
 from core.db import tenant_session
 from core.vault import Secret
@@ -25,6 +28,8 @@ from tests.test_ads import world as ads_world
 from tests.test_audit import alerts  # noqa: F401 - fixture
 from tests.test_changes import budget, go, live, propose, room_to_write, state  # noqa: F401
 from tests.test_launch import World, world  # noqa: F401 - fixture
+from tests.test_policy import mandate
+from tests.test_policy import reasons as gate_reasons
 
 # The phase 3 world: one live campaign "100" and a simulated account.
 ads = pytest.fixture(ads_world._get_wrapped_function())
@@ -147,9 +152,9 @@ async def test_a_new_month_sets_the_cap_to_lifetime_spend_plus_what_is_allowed(
     one = await live_campaign(world)
     spent(world, one, 40_000, datetime.now(SYDNEY).date())
     await reset(world, next_month())
-    assert cap(world, one) == 40_000 + MONTHLY
+    assert cap(world, one) == 40_000 + MONTHLY - HELD
     [(spec,)] = await world.sql("SELECT spec FROM desired_objects WHERE kind = 'campaign'")
-    assert spec["spend_cap_minor"] == 40_000 + MONTHLY
+    assert spec["spend_cap_minor"] == 40_000 + MONTHLY - HELD
     writes = world.meta.writes
     await reset(world, next_month() + timedelta(days=1))
     assert world.meta.writes == writes, "nothing changed, so nothing is written"
@@ -163,7 +168,7 @@ async def test_a_second_campaign_takes_its_share_from_the_first(
     assert cap(world, one) + cap(world, two) <= MONTHLY
     spent(world, one, 30_000, next_month().date())
     await reset(world, next_month() + timedelta(days=1))
-    left = MONTHLY - 30_000
+    left = MONTHLY - 30_000 - 2 * HELD
     assert (cap(world, one), cap(world, two)) == (30_000 + left // 2, left // 2)
 
 
@@ -199,7 +204,7 @@ async def test_no_new_campaign_if_the_others_cannot_give_up_their_share(
     await world.run()
     status, why = await world.status(second)
     assert status == "blocked" and "spend cap" in why
-    assert cap(world, one) == MONTHLY and len(world.made(Kind.CAMPAIGN)) == 1
+    assert cap(world, one) == MONTHLY - HELD and len(world.made(Kind.CAMPAIGN)) == 1
 
 
 async def test_the_live_client_sets_a_cap_and_reads_lifetime_spend() -> None:
@@ -387,3 +392,84 @@ async def test_nothing_is_left_behind_by_stage_c(world: World, alerts: list[Any]
     assert [r.name for r in results if not r.ok] == []
     await spend_caps.run(world.sessions["app"], world.tenant)
     assert not alerts
+
+# --- 3: a reserve for late reporting and daily overspend -----------------------------------
+# A $50 budget, 1.75x overspend, a day of reporting delay and 15 minutes between checks.
+
+HELD = 8842  # for a week or a month: 5000 x 1.75 x (1 day + 15 minutes)
+HELD_TODAY = 92  # for today: 5000 x 1.75 x 15 minutes; a day's delay cannot be held for a day
+
+
+@pytest.mark.parametrize(
+    ("name", "caps", "cap", "held"),
+    [  # daily, weekly, monthly; the one under test is the lowest that can be
+        ("daily", (20_000, 30_000, 30_000), 20_000, HELD_TODAY),
+        ("weekly", (20_000, 20_000, 30_000), 20_000, HELD),
+        ("monthly", (30_000, 30_000, 30_000), 30_000, HELD),
+    ],
+)
+async def test_the_watchdog_stops_short_of_each_cap(
+    ads: AdsWorld, name: str, caps: tuple[int, int, int], cap: int, held: int
+) -> None:
+    await ads.sign(daily_cap=caps[0], weekly_cap=caps[1], monthly_cap=caps[2])
+    ads.spend("201", cap - held - 1)
+    assert f"cap_{name}" not in await ads.guard()
+    ads.spend("202", 1)
+    assert f"cap_{name}" in await ads.guard()
+    assert ads.status() == "PAUSED"
+
+
+async def test_only_budgets_that_are_running_are_reserved_for(ads: AdsWorld) -> None:
+    await ads.sign(daily_cap=20_000, weekly_cap=20_000, monthly_cap=20_000)
+    ads.meta.put(AdObject("300", "campaign", "off", "PAUSED", "PAUSED", None, 500_000))
+    ads.spend("201", 100)
+    assert await ads.guard() == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "changes"),
+    [
+        # 3600 a day can spend 6300 today and 31,500 to the end of Meta's week.
+        ("cap:daily", {"daily_cap": 6_300}),
+        ("cap:weekly", {"weekly_cap": 40_000}),
+    ],
+)
+def test_the_gate_leaves_room_for_the_reserve(reason: str, changes: dict[str, int]) -> None:
+    assert reason in gate_reasons(mandate=mandate(**changes))
+
+
+async def test_the_meta_cap_holds_the_reserve_back(world: World) -> None:
+    one = await live_campaign(world)
+    assert cap(world, one) == MONTHLY - HELD
+
+
+def test_the_watchdog_and_the_gate_reserve_by_the_same_numbers() -> None:
+    config = policy.load_config()
+    assert watchdog.thresholds() | {
+        "overspend": config.daily_overspend,
+        "report_lag_hours": config.report_lag_hours,
+        "check_minutes": config.check_minutes,
+    } == watchdog.thresholds()
+
+
+async def test_the_watchdog_reads_running_daily_budgets_from_meta() -> None:
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path.rsplit("/", 1)[-1])
+        if seen[-1] == "campaigns":
+            data = [
+                {"id": "1", "status": "ACTIVE", "daily_budget": "5000"},
+                {"id": "2", "status": "PAUSED", "daily_budget": "9000"},
+                {"id": "3", "status": "ACTIVE"},  # budgets on its ad sets
+            ]
+        else:
+            data = [
+                {"id": "4", "status": "ACTIVE", "campaign_id": "3", "daily_budget": "700"},
+                {"id": "5", "status": "PAUSED", "campaign_id": "3", "daily_budget": "800"},
+                {"id": "6", "status": "ACTIVE", "campaign_id": "2", "daily_budget": "900"},
+            ]
+        return httpx.Response(200, json={"data": data})
+
+    guard = LiveGuard(httpx.MockTransport(answer))
+    assert await guard.daily_budgets(Secret("t"), "act_1") == 5700

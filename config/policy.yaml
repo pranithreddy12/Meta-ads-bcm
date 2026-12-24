@@ -9,3 +9,8 @@ write_pace_seconds: 2
 max_spend_data_age_minutes: 240
 approval_ttl_minutes: 5
 warmup_days: 3  # read-only after an ad account is connected; stops still work
+# Money held back for what cannot be seen yet [A]: ads stop this far short of a cap. Meta says
+# insights refresh every 15 minutes; a whole day is assumed to be on the safe side.
+# The same numbers are in watchdog.yaml, on purpose (a test holds them together).
+report_lag_hours: 24
+check_minutes: 15  # between two watchdog checks

@@ -117,7 +117,7 @@ async def world(
 async def test_watchdog_pauses_at_a_cap_with_no_optimiser_or_worker(world: World) -> None:
     """Nothing has synced or optimised: the watchdog reads Meta itself."""
     await world.sign(mode="shadow", daily_cap=5000, weekly_cap=50_000)
-    world.spend("201", 4999)
+    world.spend("201", 4907)  # 92 is held back for what can be spent between two checks
     assert await world.guard() == [] and world.status() == "ACTIVE"
     world.spend("202", 1)
     assert await world.guard() == ["cap_daily"]
