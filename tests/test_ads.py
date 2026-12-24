@@ -172,7 +172,8 @@ async def test_no_mandate_means_the_watchdog_touches_nothing(world: World) -> No
 
 
 def test_watchdog_shares_no_product_or_policy_code() -> None:
-    allowed = {"core.db", "core.vault", "core.contract", "core", "apps.watchdog.meta"}
+    allowed = {"core.db", "core.vault", "core.contract", "core", "apps.watchdog.meta",
+               "apps.watchdog.pause"}
     for path in Path("apps/watchdog").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text("utf-8"))):
             if not isinstance(node, ast.ImportFrom) or not node.module:
@@ -180,7 +181,7 @@ def test_watchdog_shares_no_product_or_policy_code() -> None:
             if node.module.split(".")[0] in ("core", "apps", "products"):
                 assert node.module in allowed, f"{path}: {node.module}"
             if node.module == "core":
-                assert {a.name for a in node.names} <= {"audit", "redact", "vault"}
+                assert {a.name for a in node.names} <= {"alerts", "audit", "redact", "vault"}
 
 
 def test_live_writes_need_both_flags_and_the_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:

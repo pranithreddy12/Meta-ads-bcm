@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from apps.api.auth import current_user
+from apps.watchdog import pause
 from core import (
     ai,
     audit,
@@ -37,8 +38,11 @@ from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
 from products.meta_ads import changes, dashboard, launch, webhook
 from products.meta_ads.settings import Settings as AdsSettings
+from simulator.account import SimulatedAccount
 
 redact.install()
+if os.environ.get("META_SIMULATOR") == "1":  # local runs: the button pauses the fake account
+    pause.simulated = SimulatedAccount()
 if os.environ.get("AI_MODE") == "live":
     ai.backend = ai.claude
 app = FastAPI(title="Automation Platform")
@@ -243,9 +247,20 @@ async def switches(m: Member = MEMBER) -> list[dict[str, Any]]:
 
 
 @app.post("/tenants/{tenant_id}/kill-switches", status_code=201)
-async def pause_everything(body: Stop, m: Member = MEMBER) -> dict[str, UUID]:
-    """Any member may stop; only an owner may start again."""
-    return {"id": await killswitch.engage(m.ctx, m.user, body.reason)}
+async def pause_everything(
+    tenant_id: UUID,
+    body: Stop | None = None,
+    user: str = Depends(current_user),
+    sessions: Sessions = Depends(get_sessions),
+) -> dict[str, Any]:
+    """Any member may stop; only an owner may start again. The stop is saved first, then the
+    ads are paused now. "paused" means Meta said so when read back."""
+    async with tenant_session(sessions, tenant_id) as session:
+        if await tenancy.role_of(session, tenant_id, user) is None:
+            raise HTTPException(404, "not found")
+        reason = (body or Stop()).reason
+        switch = await killswitch.engage(TenantContext(tenant_id, session), user, reason)
+    return {"id": switch, "ads": await pause.pause_ads(sessions, tenant_id)}
 
 
 @app.post("/tenants/{tenant_id}/kill-switches/{switch_id}/release", status_code=204)
@@ -324,7 +339,8 @@ async def set_stage(lead_id: UUID, body: Stage, m: Member = MEMBER) -> None:
 async def get_dashboard(
     days: int = Query(7, ge=1, le=28), m: Member = MEMBER
 ) -> dict[str, Any]:
-    return await dashboard.summary(m.ctx, days)
+    summary = await dashboard.summary(m.ctx, days)
+    return {**summary, "ads_paused": await pause.state(m.ctx.session)}
 
 
 @app.put("/tenants/{tenant_id}/meta-ads/settings", status_code=204)

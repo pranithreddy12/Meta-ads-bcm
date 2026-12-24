@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import date
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from apps.watchdog.meta import LiveGuard
-from core import crm, niche, redact
+from core import crm, killswitch, niche, redact
 from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.vault import Secret
@@ -25,9 +26,13 @@ from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
 from products.meta_ads.meta.write import LiveMeta, payload
 from tests.conftest import Database
+from tests.test_ads import World as AdsWorld
+from tests.test_ads import world as ads_world
 from tests.test_launch import World, world  # noqa: F401 - fixture
 
 FAKE = "EAAfaketokenfaketokenfaketoken0123456789"
+# The phase 3 world: one live campaign "100" and a simulated account.
+ads = pytest.fixture(ads_world._get_wrapped_function())
 
 # --- 1: tokens ---------------------------------------------------------------------------
 
@@ -215,3 +220,87 @@ async def test_launch_is_blocked_when_currencies_differ(world: World) -> None:  
     status, error = await world.status(launch_id)
     assert status == "blocked" and "currency" in error
     assert not world.meta.objects
+
+
+# --- 4: "Pause everything" -----------------------------------------------------------------
+
+
+@pytest.fixture
+async def alerts(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Operator emails that would have gone out."""
+    sent: list[Any] = []
+
+    class Box:
+        status = "sent"
+
+        async def send(self, message: Any) -> None:
+            sent.append(message)
+
+    monkeypatch.setenv("OPERATOR_EMAIL", "ops@example.test")
+    monkeypatch.setattr("core.email.mailer_from_env", Box)
+    return sent
+
+
+async def press_pause(ads: AdsWorld, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The button, through the API, as a member of the tenant."""
+    from httpx import ASGITransport, AsyncClient
+
+    from apps.api.auth import current_user
+    from apps.api.main import app, get_sessions
+
+    async with ads.sessions["admin"]() as session, session.begin():
+        await session.execute(
+            text(
+                "INSERT INTO memberships (tenant_id, clerk_user_id, role) "
+                "VALUES (:t, 'mel', 'member') ON CONFLICT DO NOTHING"
+            ),
+            {"t": ads.tenant},
+        )
+    monkeypatch.setitem(app.dependency_overrides, get_sessions, lambda: ads.sessions["app"])
+    monkeypatch.setitem(app.dependency_overrides, current_user, lambda: "mel")
+    if find_spec("apps.watchdog.pause"):  # absent before the fix
+        monkeypatch.setattr("apps.watchdog.pause.simulated", ads.meta)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+        reply = await client.post(f"/tenants/{ads.tenant}/kill-switches", json={})
+        summary = await client.get(f"/tenants/{ads.tenant}/dashboard?days=7")
+    assert reply.status_code == 201, reply.text
+    return {"ads": None, **reply.json(), "dashboard": summary.json().get("ads_paused")}
+
+
+async def test_the_button_pauses_at_once_whatever_the_mandate_says(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ads.sign(watchdog_may_pause=False)
+    answer = await press_pause(ads, monkeypatch)
+    assert ads.status() == "PAUSED"
+    assert answer["ads"] == "paused" and answer["dashboard"] == "paused"
+    assert not alerts
+
+
+@pytest.mark.parametrize("how", ["ignored", "refused"])
+async def test_an_unconfirmed_pause_says_so_and_alerts(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    async def pause(token: Secret, campaign: str) -> None:
+        if how == "refused":
+            raise httpx.HTTPError("Meta said no")
+
+    monkeypatch.setattr(ads.meta, "pause", pause)
+    await ads.sign()
+    answer = await press_pause(ads, monkeypatch)
+    assert ads.status() == "ACTIVE"
+    assert answer["ads"] == "not_confirmed" and answer["dashboard"] == "not_confirmed"
+    assert len(alerts) == 1 and "pause" in alerts[0].subject.lower()
+
+
+async def test_the_watchdog_honours_the_button_without_a_mandate_or_spend(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unreadable(*_: Any) -> int:
+        raise httpx.HTTPError("insights are down")
+
+    monkeypatch.setattr(ads.meta, "spend", unreadable)
+    async with tenant_session(ads.sessions["app"], ads.tenant) as session:
+        await killswitch.engage(TenantContext(ads.tenant, session), "mel", "stop")
+    await ads.guard()
+    assert ads.status() == "PAUSED"

@@ -84,6 +84,8 @@ class LiveGuard:
             if not data["data"] or not cursor or cursor == after:
                 break
             after = cursor
+        else:  # a short list must not read as "everything is paused"
+            raise httpx.HTTPError("too many pages of campaigns")
         return found
 
     async def pause(self, token: Secret, campaign_id: str) -> None:

@@ -44,12 +44,12 @@ def compose(email: Email, from_address: str) -> EmailMessage:
     message["To"] = email.to
     message["Reply-To"] = email.reply_to
     message["Subject"] = email.subject
-    message["List-Unsubscribe"] = f"<{email.unsubscribe_url}>"
-    message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    message.set_content(
-        f"{email.body}\n\n--\n{email.sender_name}\nReply to this email to reach us.\n"
-        f"Unsubscribe: {email.unsubscribe_url}\n"
-    )
+    footer = f"\n\n--\n{email.sender_name}\nReply to this email to reach us.\n"
+    if email.unsubscribe_url:  # empty only on alerts to the operator
+        message["List-Unsubscribe"] = f"<{email.unsubscribe_url}>"
+        message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        footer += f"Unsubscribe: {email.unsubscribe_url}\n"
+    message.set_content(email.body + footer)
     return message
 
 

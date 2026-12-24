@@ -18,6 +18,7 @@ type Summary = {
   currency: string;
   synced_at: string | null;
   account_status: number | null;
+  ads_paused: "paused" | "not_confirmed" | null;
   spend: number;
   leads: number;
   qualified: number;
@@ -75,8 +76,14 @@ export default function Dashboard() {
   async function pause() {
     if (!window.confirm("Stop all automation and pause your ads?")) return;
     try {
-      await call("kill-switches", { method: "POST", body: JSON.stringify({}) });
-      setMessage("Automation is stopped. Running ads are paused within 15 minutes.");
+      const reply = await call("kill-switches", { method: "POST", body: JSON.stringify({}) });
+      const { ads } = (await reply.json()) as { ads: "paused" | "not_confirmed" };
+      setMessage(
+        ads === "paused"
+          ? "Paused. Automation is stopped and Meta confirms your ads are paused."
+          : "Automation is stopped, but we could NOT confirm your ads are paused. " +
+              "Pause them in Ads Manager now. We have been alerted and keep trying.",
+      );
     } catch (e) {
       setMessage(`Not paused: ${(e as Error).message}. Pause in Ads Manager if it is urgent.`);
     }
@@ -102,6 +109,9 @@ export default function Dashboard() {
       {message && <p role="status">{message}</p>}
       {data && (
         <>
+          {data.ads_paused === "not_confirmed" && (
+            <p role="alert">Your ads may still be running. Pause them in Ads Manager.</p>
+          )}
           {data.account_status !== null && data.account_status !== 1 && (
             <p role="alert">Your ad account is not active. Check Ads Manager.</p>
           )}

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from apps.watchdog.meta import Guard, LiveGuard, may_write_live
+from apps.watchdog.pause import pause_ads
 from core import audit, redact, vault
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
@@ -48,6 +49,9 @@ async def check_tenant(
             )
         )
         token = await vault.load(ctx, vault.LocalKeys.from_env(), "meta_business")
+    if stopped:  # first, and needing no mandate or spend: nothing may stand in its way
+        await pause_ads(sessions, tenant_id, simulated)
+        return ["client_pause"]
     if not account_id or mandate is None or token is None:
         return []  # nothing is connected or authorised
 
@@ -55,7 +59,7 @@ async def check_tenant(
     if guard is None:
         raise RuntimeError("live writes are off for this ad account: cannot guard it")
 
-    reasons = ["client_pause"] if stopped else []
+    reasons: list[str] = []
     today = now.astimezone(ZoneInfo(await guard.timezone(token, account_id))).date()
     for name, since, cap in (
         ("daily", today, mandate.daily_cap),
