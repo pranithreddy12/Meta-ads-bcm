@@ -1,0 +1,126 @@
+"""Reading the ad account. Field names checked against Meta's Python SDK (adsinsights, adaccount,
+campaign, adset, ad) and the ad account reference, read 2026-12-24.
+
+Unverified until the first real read is compared with Ads Manager: daily_budget is taken to be in
+minor units, spend to be a decimal string in major units."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Any, Protocol
+
+from core.vault import Secret
+from products.meta_ads.meta.graph import Graph
+
+HUNDREDTHS = {"AUD", "CAD", "EUR", "GBP", "INR", "NZD", "SGD", "USD", "AED"}
+
+
+@dataclass(frozen=True)
+class AccountInfo:
+    status: int  # 1 active, 2 disabled, 7 pending risk review, ...
+    currency: str
+    timezone: str
+
+
+@dataclass(frozen=True)
+class AdObject:
+    id: str
+    kind: str  # campaign, ad_set, ad
+    name: str
+    status: str
+    effective_status: str
+    campaign_id: str | None = None
+    daily_budget: int | None = None
+
+
+@dataclass(frozen=True)
+class Insight:
+    ad_id: str
+    campaign_id: str
+    date: date
+    spend: int  # minor units
+    impressions: int = 0
+    frequency: Decimal = Decimal(0)
+    actions: list[Mapping[str, Any]] = field(default_factory=list)
+
+
+class AccountReader(Protocol):
+    async def account(self, token: Secret, account_id: str) -> AccountInfo: ...
+
+    async def objects(self, token: Secret, account_id: str) -> list[AdObject]: ...
+
+    async def insights(
+        self, token: Secret, account_id: str, since: date, until: date, currency: str
+    ) -> list[Insight]: ...
+
+
+def act(account_id: str) -> str:
+    number = account_id.removeprefix("act_")
+    if not number.isdigit():  # it goes into the URL path
+        raise ValueError("not an ad account id")
+    return f"act_{number}"
+
+
+def to_minor(spend: str, currency: str) -> int:
+    if currency not in HUNDREDTHS:
+        raise ValueError(f"add the minor unit of {currency} before reading its spend")
+    return int((Decimal(spend) * 100).to_integral_value())
+
+
+class LiveAccount(Graph):
+    async def account(self, token: Secret, account_id: str) -> AccountInfo:
+        data = await self.get(
+            token, act(account_id), fields="account_status,currency,timezone_name"
+        )
+        return AccountInfo(int(data["account_status"]), data["currency"], data["timezone_name"])
+
+    async def objects(self, token: Secret, account_id: str) -> list[AdObject]:
+        found = []
+        for kind, edge, fields in (
+            ("campaign", "campaigns", "daily_budget"),
+            ("ad_set", "adsets", "daily_budget,campaign_id"),
+            ("ad", "ads", "campaign_id"),
+        ):
+            for o in await self.all(
+                token,
+                f"{act(account_id)}/{edge}",
+                fields=f"id,name,status,effective_status,{fields}",
+            ):
+                found.append(
+                    AdObject(
+                        o["id"],
+                        kind,
+                        o["name"],
+                        o["status"],
+                        o["effective_status"],
+                        o.get("campaign_id"),
+                        int(o["daily_budget"]) if o.get("daily_budget") else None,
+                    )
+                )
+        return found
+
+    async def insights(
+        self, token: Secret, account_id: str, since: date, until: date, currency: str
+    ) -> list[Insight]:
+        rows = await self.all(
+            token,
+            f"{act(account_id)}/insights",
+            level="ad",
+            time_increment="1",
+            time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+            fields="ad_id,campaign_id,date_start,spend,impressions,frequency,actions",
+        )
+        return [
+            Insight(
+                r["ad_id"],
+                r["campaign_id"],
+                date.fromisoformat(r["date_start"]),
+                to_minor(r.get("spend", "0"), currency),
+                int(r.get("impressions", 0)),
+                Decimal(r.get("frequency", "0")),
+                r.get("actions", []),
+            )
+            for r in rows
+        ]

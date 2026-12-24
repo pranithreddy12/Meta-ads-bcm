@@ -11,12 +11,14 @@ from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
 from core.scheduler import run_job
-from products.meta_ads import ingest
+from products.meta_ads import ingest, sync
+from simulator.account import SimulatedAccount
 from simulator.leads import SimulatedLeads
 
 redact.install()
 if os.environ.get("META_LIVE_READ") != "1":
     ingest.simulated_source = SimulatedLeads()
+    sync.simulated_account = SimulatedAccount()
 
 celery = Celery("platform", broker=os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
 celery.conf.beat_schedule = {

@@ -1,0 +1,126 @@
+"""Copy the ad account into our tables. Changes made by hand in Ads Manager are recorded."""
+
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import text
+
+from core import audit
+from core.contract import TenantContext
+from core.db import Sessions, tenant_session
+from products.meta_ads import ingest
+from products.meta_ads.meta.account import AccountReader, LiveAccount
+from products.meta_ads.meta.leads import may_read_live
+
+log = logging.getLogger(__name__)
+DAYS = 28
+
+# Set by the process entry point, like ingest.simulated_source.
+simulated_account: AccountReader | None = None
+
+UPSERT_OBJECT = text(
+    "INSERT INTO ad_objects (tenant_id, account_id, kind, meta_id, name, campaign_id, status, "
+    "effective_status, daily_budget) VALUES (:t, :a, :kind, :id, :name, :campaign_id, :status, "
+    ":effective_status, :daily_budget) ON CONFLICT (tenant_id, meta_id) DO UPDATE SET "
+    "name = :name, status = :status, effective_status = :effective_status, "
+    "daily_budget = :daily_budget, budget_changed_at = CASE WHEN ad_objects.daily_budget "
+    "IS DISTINCT FROM :daily_budget THEN now() ELSE ad_objects.budget_changed_at END"
+)
+UPSERT_INSIGHT = text(
+    "INSERT INTO insights_daily (tenant_id, account_id, ad_id, campaign_id, date, spend, "
+    "impressions, frequency, actions) VALUES (:t, :a, :ad_id, :campaign_id, :date, :spend, "
+    ":impressions, :frequency, CAST(:actions AS jsonb)) ON CONFLICT (tenant_id, ad_id, date) "
+    "DO UPDATE SET spend = :spend, impressions = :impressions, frequency = :frequency, "
+    "actions = CAST(:actions AS jsonb)"
+)
+
+
+async def sync(app: Sessions, tenant_id: UUID) -> None:
+    async with tenant_session(app, tenant_id) as session:
+        conn = await ingest.connection(TenantContext(tenant_id, session))
+    if conn is None:
+        return
+    account_id = conn.ids["ad_account_id"]
+    reader = LiveAccount() if may_read_live(account_id) else simulated_account
+    if reader is None:
+        raise ingest.NotAllowed("no account reader: live reads are off for this ad account")
+
+    # All network reads happen before the transaction.
+    info = await reader.account(conn.token, account_id)
+    today = datetime.now(UTC).astimezone(ZoneInfo(info.timezone)).date()
+    objects = await reader.objects(conn.token, account_id)
+    insights = await reader.insights(
+        conn.token, account_id, today - timedelta(days=DAYS - 1), today, info.currency
+    )
+
+    async with tenant_session(app, tenant_id) as session:
+        await session.execute(
+            text(
+                "INSERT INTO ad_accounts (tenant_id, external_id, status, timezone, currency, "
+                "last_synced_at) VALUES (:t, :a, :s, :z, :c, now()) "
+                "ON CONFLICT (tenant_id, external_id) DO UPDATE SET status = :s, "
+                "timezone = :z, currency = :c, last_synced_at = now()"
+            ),
+            {
+                "t": tenant_id,
+                "a": account_id,
+                "s": info.status,
+                "z": info.timezone,
+                "c": info.currency,
+            },
+        )
+        known = {
+            row.meta_id: {"status": row.status, "daily_budget": row.daily_budget}
+            for row in await session.execute(
+                text(
+                    "SELECT meta_id, status, daily_budget FROM ad_objects "
+                    "WHERE account_id = :a"
+                ),
+                {"a": account_id},
+            )
+        }
+        for o in objects:
+            now = {"status": o.status, "daily_budget": o.daily_budget}
+            if o.id in known and known[o.id] != now:
+                # We write nothing to Meta, so every change was made by someone else.
+                await audit.record(
+                    session, tenant_id, "meta", "meta.changed", o.id, known[o.id], now
+                )
+            await session.execute(
+                UPSERT_OBJECT,
+                {
+                    "t": tenant_id,
+                    "a": account_id,
+                    "kind": o.kind,
+                    "id": o.id,
+                    "name": o.name,
+                    "campaign_id": o.campaign_id,
+                    **now,
+                    "effective_status": o.effective_status,
+                },
+            )
+        for gone in known.keys() - {o.id for o in objects}:
+            await session.execute(
+                text("UPDATE ad_objects SET effective_status = 'GONE' WHERE meta_id = :id"),
+                {"id": gone},
+            )
+        for row in insights:
+            await session.execute(
+                UPSERT_INSIGHT,
+                {
+                    "t": tenant_id,
+                    "a": account_id,
+                    "ad_id": row.ad_id,
+                    "campaign_id": row.campaign_id,
+                    "date": row.date,
+                    "spend": row.spend,
+                    "impressions": row.impressions,
+                    "frequency": row.frequency,
+                    "actions": json.dumps(row.actions),
+                },
+            )
+    if info.status != 1:
+        log.error("ad account of tenant %s is not active (status %s)", tenant_id, info.status)

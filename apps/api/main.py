@@ -8,7 +8,7 @@ from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
@@ -18,7 +18,8 @@ from core import audit, crm, email, killswitch, mandates, redact, registry, tena
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
-from products.meta_ads import webhook
+from products.meta_ads import dashboard, webhook
+from products.meta_ads.settings import Settings as AdsSettings
 
 redact.install()
 app = FastAPI(title="Automation Platform")
@@ -283,6 +284,34 @@ async def set_stage(lead_id: UUID, body: Stage, m: Member = MEMBER) -> None:
     if await crm.get_lead(m.ctx, lead_id) is None:
         raise HTTPException(404, "not found")
     await crm.set_stage(m.ctx, lead_id, body.stage, m.user)
+
+
+@app.get("/tenants/{tenant_id}/dashboard")
+async def get_dashboard(
+    days: int = Query(7, ge=1, le=28), m: Member = MEMBER
+) -> dict[str, Any]:
+    return await dashboard.summary(m.ctx, days)
+
+
+@app.put("/tenants/{tenant_id}/meta-ads/settings", status_code=204)
+async def ads_settings(body: AdsSettings, m: Member = OWNER) -> None:
+    updated = await m.ctx.session.scalar(
+        text(
+            "UPDATE product_installs SET settings = CAST(:s AS jsonb) "
+            "WHERE product_key = 'meta_ads' RETURNING id"
+        ),
+        {"s": body.model_dump_json()},
+    )
+    if not updated:
+        raise HTTPException(409, "meta_ads is not installed")
+    await audit.record(
+        m.ctx.session,
+        m.ctx.tenant_id,
+        m.user,
+        "meta_ads.settings",
+        "meta_ads",
+        after=body.model_dump(),
+    )
 
 
 # ---- public: Meta webhook and unsubscribe ----

@@ -62,6 +62,7 @@ def to_new_lead(raw: RawLead, ids: dict[str, str]) -> crm.NewLead:
         phone=answers.pop("phone_number", None),
         answers=answers,
         consent=consent if consent and consent.text_shown else None,
+        ad_id=raw.ad_id,
     )
 
 

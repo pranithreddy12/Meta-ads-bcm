@@ -22,6 +22,7 @@ class Database:
     admin: str
     app: str
     relay: str
+    watchdog: str
 
 
 async def _admin(url: str, *statements: str) -> None:
@@ -48,20 +49,21 @@ def database() -> Database:
             admin,
             f"ALTER ROLE platform_app LOGIN PASSWORD '{password}'",
             f"ALTER ROLE platform_relay LOGIN PASSWORD '{password}'",
+            f"ALTER ROLE platform_watchdog LOGIN PASSWORD '{password}'",
         )
     )
     return Database(
         admin,
         *(
             url.set(username=role, password=password).render_as_string(hide_password=False)
-            for role in ("platform_app", "platform_relay")
+            for role in ("platform_app", "platform_relay", "platform_watchdog")
         ),
     )
 
 
 @pytest.fixture
 async def sessions(database: Database) -> dict[str, Sessions]:
-    made = {k: make_sessions(getattr(database, k)) for k in ("admin", "app", "relay")}
+    made = {k: make_sessions(getattr(database, k)) for k in ("admin", "app", "relay", "watchdog")}
     async with made["admin"]() as session, session.begin():
         await session.execute(text("TRUNCATE tenants CASCADE"))
     yield made

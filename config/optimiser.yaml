@@ -1,0 +1,16 @@
+# Starting values [A] from DESIGN.md section 8 and decision 6. Money multiples are of the
+# tenant's target cost per lead (T).
+dead_ad_t: 3
+weak_ad_spend_t: 5
+weak_ad_cpl_t: 2
+freeze_days: 7
+freeze_leads: 50
+freeze_max_days: 21
+scale_up_below_t: 0.8
+scale_down_above_t: 1.3
+step_pct: 20
+fatigue_rise: 1.3
+quality_drop: 0.5
+quality_min_leads: 5
+anomaly_multiple: 2
+anomaly_min_days: 3
