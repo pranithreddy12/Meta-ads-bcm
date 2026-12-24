@@ -1,0 +1,36 @@
+# Automation Platform
+
+Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **0**.
+
+## Run
+
+```powershell
+Copy-Item .env.example .env   # then fill in the passwords and export the URLs
+docker compose up -d
+uv sync
+uv run python -m core.migrate                        # needs DATABASE_URL_MIGRATOR
+uv run uvicorn apps.api.main:app                     # needs nothing
+uv run celery -A apps.worker.main worker -B -P solo  # needs DATABASE_URL, DATABASE_URL_RELAY
+```
+
+## Test
+
+Database tests need a disposable Postgres and an admin URL. They fail, not skip, without it.
+Each run creates a new `test_*` database and changes the `platform_*` role passwords on that
+server, so do not point it at the compose database you develop on.
+
+```powershell
+docker run -d --name platform-test-db -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:17
+$env:TEST_DATABASE_URL = "postgresql+asyncpg://postgres@127.0.0.1:55432/postgres"
+uv run pytest
+uv run ruff check .
+uv run mypy
+```
+
+## Adding a product
+
+Create `products/<key>/` with `manifest.yaml`, `product.py` (exposing `product`, see
+`core/contract.py`) and, if it has tables, `migrations/` whose first revision sets
+`branch_labels=("<key>",)` and `depends_on="core_0001"`, and calls `core.rls.enable_rls`.
+No change in `core/` is needed. `tests/fixtures/products/dummy` is the worked example.

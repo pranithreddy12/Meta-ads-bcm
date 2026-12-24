@@ -1,0 +1,41 @@
+[project]
+name = "platform"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic",
+    "asyncpg",
+    "celery[redis]",
+    "fastapi",
+    "pydantic",
+    "pyyaml",
+    "sqlalchemy[asyncio]",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = ["mypy", "pytest", "pytest-asyncio", "ruff", "types-pyyaml"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.mypy]
+strict = true
+files = ["core", "apps", "products", "simulator"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["celery.*", "asyncpg.*"]
+ignore_missing_imports = true
