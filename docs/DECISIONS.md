@@ -140,3 +140,13 @@ Unverified against a real account (official pages did not settle them):
 - Not built: ranking by cost per qualified lead, email alerts, `spend_ledger`.
 - The 90-day simulation leaves the watchdog out, so the policy engine holds the caps alone.
   CI runs it with 50 clients (`SIM_TENANTS`).
+
+## Audit, 2026-12-24: phases reopened
+
+- **Phase 2 REOPENED**: launched forms and score rules used different keys.
+- **Phase 5 REOPENED**: token in stored errors, no currency check, partial read-back, no
+  Meta-side spend cap, preflight never run.
+- **Phase 6 REOPENED**: incomplete spend counting, spikes checked once a day, and a
+  simulation that injected no failures.
+
+Phase 7 is not started. No live write to Meta until the owner approves.
