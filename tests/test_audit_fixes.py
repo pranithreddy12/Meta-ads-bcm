@@ -287,3 +287,23 @@ async def test_the_command_line_lets_go_of_the_old_page_too(
         ids = {"page_id": page, "ad_account_id": "act_1", "dataset_id": "555"}
         await connect_meta.connect(sessions["admin"], tenant, ids, vault.Secret("t"))
     assert await routes_of(sessions) == [("meta", page), ("meta_ad_account", "act_1")]
+
+
+async def test_deleting_stops_automation_before_it_pauses(
+    world: World, client: AsyncClient, console_api: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [(name,)] = await world.sql("SELECT name FROM tenants WHERE id = :t")
+    await world.sign()
+    await world.launched()
+    stopped: list[int] = []
+
+    async def pause_ads(sessions: Any, tenant_id: UUID) -> str:
+        [(count,)] = await world.sql("SELECT count(*) FROM kill_switches WHERE active")
+        stopped.append(count)
+        return "not_confirmed"
+
+    monkeypatch.setattr(pause, "pause_ads", pause_ads)
+    path = f"/operator/tenants/{world.tenant}"
+    assert await delete(client, path, "op", confirm_name=name) == 409
+    assert await delete(client, path, "op", confirm_name=name) == 409
+    assert stopped == [1, 1]  # stopped first, and a second try adds no second stop

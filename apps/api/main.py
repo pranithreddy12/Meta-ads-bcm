@@ -124,7 +124,7 @@ async def get_tenant(m: Member = MEMBER) -> dict[str, Any]:
 async def delete_tenant(
     body: Deletion, m: Member = OWNER, sessions: Sessions = Depends(get_sessions)
 ) -> None:
-    await erase(sessions, m.ctx.tenant_id, body)
+    await erase(sessions, m.ctx.tenant_id, body, m.user)
 
 
 class Fact(BaseModel):

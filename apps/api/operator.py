@@ -148,10 +148,13 @@ async def data_deleted(code: str, console: Sessions = Depends(get_console)) -> N
 
 @router.delete("/tenants/{tenant_id}", status_code=204)
 async def delete_business(
-    tenant_id: UUID, body: Deletion, sessions: Sessions = Depends(get_sessions)
+    tenant_id: UUID,
+    body: Deletion,
+    user: str = Depends(operator_user),
+    sessions: Sessions = Depends(get_sessions),
 ) -> None:
     """For a deletion request. The same steps as the owner's own delete."""
-    await erase(sessions, tenant_id, body)
+    await erase(sessions, tenant_id, body, user)
 
 
 @router.get("/tenants/{tenant_id}/decisions")

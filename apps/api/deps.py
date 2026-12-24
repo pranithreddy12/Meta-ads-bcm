@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from apps.api.auth import current_user
 from apps.watchdog import pause
-from core import storage, tenancy
+from core import killswitch, storage, tenancy
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 
@@ -76,7 +76,7 @@ class Deletion(BaseModel):
     ads_checked: bool = False  # "I looked in Ads Manager and nothing of ours is running"
 
 
-async def erase(sessions: Sessions, tenant_id: UUID, body: Deletion) -> None:
+async def erase(sessions: Sessions, tenant_id: UUID, body: Deletion, actor: str) -> None:
     """Delete a business and everything of it. With its token gone nothing could watch or stop
     its ads, so ads we launched must be confirmed paused first."""
     async with tenant_session(sessions, tenant_id) as session:
@@ -86,6 +86,13 @@ async def erase(sessions: Sessions, tenant_id: UUID, body: Deletion) -> None:
         raise HTTPException(404, "not found")
     if body.confirm_name != name:
         raise HTTPException(409, "name does not match")
+    if launched:
+        # Stop automation first, or a waiting launch could switch ads on behind the pause. It
+        # stays if the delete is refused, like Pause everything.
+        async with tenant_session(sessions, tenant_id) as session:
+            ctx = TenantContext(tenant_id, session)
+            if not any(k.scope == "tenant" for k in await killswitch.active(ctx)):
+                await killswitch.engage(ctx, actor, "Deleting this business")
     if launched and not body.ads_checked:
         if await pause.pause_ads(sessions, tenant_id) != "paused":
             raise HTTPException(
