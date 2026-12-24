@@ -1,0 +1,141 @@
+"""Independent spend guard: python -m apps.watchdog.main
+
+Its own process, database role and Meta client. It pauses when spend reaches a mandate cap, or
+when the client has pressed "Pause everything". It never unpauses."""
+
+import asyncio
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import text
+
+from apps.watchdog.meta import Guard, LiveGuard, may_write_live
+from core import audit, redact, vault
+from core.contract import TenantContext
+from core.db import Sessions, make_sessions, tenant_session
+from simulator.account import SimulatedAccount
+
+log = logging.getLogger("watchdog")
+
+
+async def check_tenant(
+    sessions: Sessions, tenant_id: UUID, simulated: Guard | None, now: datetime
+) -> list[str]:
+    """Returns the reasons to stop, after acting on them."""
+    async with tenant_session(sessions, tenant_id) as session:
+        ctx = TenantContext(tenant_id, session)
+        account_id = await session.scalar(
+            text(
+                "SELECT external_ids->>'ad_account_id' FROM connections "
+                "WHERE provider = 'meta_business' AND status = 'active'"
+            )
+        )
+        mandate = (
+            await session.execute(
+                text(
+                    "SELECT version, daily_cap, weekly_cap, monthly_cap, watchdog_may_pause "
+                    "FROM mandates ORDER BY version DESC LIMIT 1"
+                )
+            )
+        ).first()
+        stopped = await session.scalar(
+            text(
+                "SELECT 1 FROM kill_switches WHERE active AND scope = 'tenant' "
+                "AND NOT by_operator LIMIT 1"
+            )
+        )
+        token = await vault.load(ctx, vault.LocalKeys.from_env(), "meta_business")
+    if not account_id or mandate is None or token is None:
+        return []  # nothing is connected or authorised
+
+    guard = LiveGuard() if may_write_live(account_id) else simulated
+    if guard is None:
+        raise RuntimeError("live writes are off for this ad account: cannot guard it")
+
+    reasons = ["client_pause"] if stopped else []
+    today = now.astimezone(ZoneInfo(await guard.timezone(token, account_id))).date()
+    for name, since, cap in (
+        ("daily", today, mandate.daily_cap),
+        ("weekly", today - timedelta(days=today.weekday()), mandate.weekly_cap),
+        ("monthly", today.replace(day=1), mandate.monthly_cap),
+    ):
+        if await guard.spend(token, account_id, since, today) >= cap:
+            reasons.append(f"cap_{name}")
+    if not reasons:
+        return []
+
+    active = await guard.active_campaigns(token, account_id)
+    paused, failed = [], []
+    if mandate.watchdog_may_pause:
+        for campaign in active:
+            try:
+                await guard.pause(token, campaign)
+                paused.append(campaign)
+            except Exception:
+                log.exception("could not pause campaign %s", campaign)
+                failed.append(campaign)
+    if active:
+        log.error("tenant %s: %s, paused %s, failed %s", tenant_id, reasons, paused, failed)
+        async with tenant_session(sessions, tenant_id) as session:
+            # Alert-only repeats once a day; every actual pause is recorded.
+            seen = not paused and await session.scalar(
+                text(
+                    "SELECT 1 FROM audit_log WHERE actor = 'watchdog' AND target = :a "
+                    "AND created_at > now() - interval '1 day'"
+                ),
+                {"a": account_id},
+            )
+            if not seen:
+                await audit.record(
+                    session,
+                    tenant_id,
+                    "watchdog",
+                    "watchdog.paused" if paused else "watchdog.alert",
+                    account_id,
+                    after={"reasons": reasons, "paused": paused, "failed": failed},
+                    mandate_version=mandate.version,
+                )
+    return reasons
+
+
+async def run_once(
+    sessions: Sessions, simulated: Guard | None = None, now: datetime | None = None
+) -> dict[UUID, list[str]]:
+    """Every connected tenant. One failure never stops the others."""
+    async with sessions() as session:
+        tenants = (
+            await session.execute(
+                text("SELECT tenant_id FROM connections WHERE provider = 'meta_business'")
+            )
+        ).scalars().all()
+    results: dict[UUID, list[str]] = {}
+    for tenant in tenants:
+        tenant_id = UUID(str(tenant))
+        try:
+            results[tenant_id] = await check_tenant(
+                sessions, tenant_id, simulated, now or datetime.now(UTC)
+            )
+        except Exception:
+            log.exception("watchdog check failed for tenant %s", tenant_id)
+    return results
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    redact.install()
+    sessions = make_sessions(os.environ["DATABASE_URL_WATCHDOG"])
+    every = int(os.environ.get("WATCHDOG_EVERY_SECONDS", "900"))
+    simulated = None if os.environ.get("META_LIVE_READ") == "1" else SimulatedAccount()
+    while True:
+        try:
+            log.info("checked %s tenants", len(await run_once(sessions, simulated)))
+        except Exception:
+            log.exception("watchdog cycle failed")
+        await asyncio.sleep(every)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

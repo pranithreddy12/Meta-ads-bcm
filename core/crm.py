@@ -30,6 +30,7 @@ class NewLead:
     phone: str | None
     answers: Mapping[str, str]
     consent: Consent | None
+    ad_id: str | None = None
 
 
 def address_hash(address: str) -> str:
@@ -63,8 +64,8 @@ async def add_lead(ctx: TenantContext, lead: NewLead) -> UUID | None:
     )
     lead_id: UUID | None = await ctx.session.scalar(
         text(
-            "INSERT INTO leads (tenant_id, contact_id, source, external_lead_id, answers) "
-            "VALUES (:t, :c, :s, :x, CAST(:a AS jsonb)) "
+            "INSERT INTO leads (tenant_id, contact_id, source, external_lead_id, answers, "
+            "ad_external_id) VALUES (:t, :c, :s, :x, CAST(:a AS jsonb), :ad) "
             "ON CONFLICT (tenant_id, external_lead_id) DO NOTHING RETURNING id"
         ),
         {
@@ -73,6 +74,7 @@ async def add_lead(ctx: TenantContext, lead: NewLead) -> UUID | None:
             "s": lead.source,
             "x": lead.external_id,
             "a": json.dumps(dict(lead.answers)),
+            "ad": lead.ad_id,
         },
     )
     if lead_id is None:
