@@ -25,6 +25,7 @@ from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
 from products.meta_ads.meta.write import LiveMeta, payload
 from tests.conftest import Database
+from tests.test_launch import World, world  # noqa: F401 - fixture
 
 FAKE = "EAAfaketokenfaketokenfaketoken0123456789"
 
@@ -201,3 +202,16 @@ def test_a_score_rule_must_name_a_form_question() -> None:
     data["score_rules"] = [{"question": "nothing_asks_this", "equals": "x", "points": 1}]
     with pytest.raises(ValueError, match="nothing_asks_this"):
         niche.NichePack.model_validate(data)
+
+
+# --- 3: currencies -------------------------------------------------------------------------
+
+
+async def test_launch_is_blocked_when_currencies_differ(world: World) -> None:  # noqa: F811
+    await world.sign()
+    await world.sql("UPDATE tenants SET currency = 'USD' WHERE id = :t")  # the account is AUD
+    launch_id = await world.launched()
+    await world.run()
+    status, error = await world.status(launch_id)
+    assert status == "blocked" and "currency" in error
+    assert not world.meta.objects

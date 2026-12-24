@@ -72,6 +72,7 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
         )
     ).one()
     committed, changed = await budgets(ctx)
+    ours = await ctx.session.scalar(text("SELECT currency FROM tenants"))
     return replace(
         base,
         timezone=account.timezone,
@@ -84,6 +85,7 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
             active=account.status == 1,
             restricted=account.status in (2, 7),
             consecutive_errors=account.consecutive_errors,
+            currency_differs=account.currency != ours,
         ),
         writes_today=await ctx.session.scalar(
             text("SELECT count(*) FROM audit_log WHERE action = 'meta.write' AND created_at >= :d"),

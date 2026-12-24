@@ -52,6 +52,8 @@ class AccountState:
     active: bool
     restricted: bool
     consecutive_errors: int
+    # Caps are in the tenant's currency and spend is in the account's. Nothing converts.
+    currency_differs: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,8 @@ def _reasons(
         if not action.locations or not set(action.locations) <= set(m.locations):
             reasons.append("mandate:location")
     if s.account is not None:
+        if s.account.currency_differs:
+            reasons.append("account:currency_differs")
         if not s.account.active:
             reasons.append("account:inactive")
         if s.account.consecutive_errors >= config.max_consecutive_errors:
