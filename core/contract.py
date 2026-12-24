@@ -1,7 +1,7 @@
 """The product contract. A product is a folder with manifest.yaml and product.py."""
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
@@ -50,13 +50,18 @@ class ActionKind(StrEnum):
 class ProposedAction:
     name: str
     kind: ActionKind
-    target: str
-    params: Mapping[str, Any]
+    target: str  # for spend actions, the campaign that holds the budget
+    account_id: str
+    params: Mapping[str, Any] = field(default_factory=dict)
+    mandate_version: int | None = None  # the version the plan was made under
+    daily_budget_minor: int | None = None  # the target's daily budget after the action
+    offer: str | None = None
+    locations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Allowed:
-    """Permission to execute one exact action. Only the policy engine (phase 1) makes these."""
+    """Permission to execute one exact action. Only core/policy.py makes these."""
 
     action_hash: str
     mandate_version: int

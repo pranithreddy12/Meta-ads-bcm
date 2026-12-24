@@ -1,0 +1,19 @@
+# Draft starting values [A]. Confirm with the pilot client before use.
+key: care_software_au
+version: 1
+offers: [product demo, workflow review call]
+ad_angles: [pain, result, proof, comparison, question]
+form_questions:
+  - How many staff does your organisation have?
+  - What do you use for rostering and compliance today?
+  - When are you looking to change?
+score_rules:
+  - {question: staff_count, at_least: 20, points: 30}
+  - {question: timeline, equals: within_3_months, points: 30}
+follow_up_copy:
+  first_email: >-
+    Hi {first_name}, thanks for asking about {offer}. You can pick a time here: {booking_link}
+banned_phrases: [guaranteed, are you struggling, "you're a care provider"]
+special_category_hints: [Hiring or job ads are EMPLOYMENT, not software marketing]
+cost_per_lead_range: [2000, 6000]
+currency: AUD
