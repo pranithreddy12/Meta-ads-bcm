@@ -77,6 +77,16 @@ async def test_an_unsigned_deletion_request_is_refused(
         assert await session.scalar(text("SELECT count(*) FROM deletion_requests")) == 0
 
 
+async def test_a_replayed_deletion_request_is_recorded_once(
+    client: AsyncClient, review_env: None, sessions: dict[str, Sessions]  # noqa: F811
+) -> None:
+    form = {"signed_request": signed({"algorithm": "HMAC-SHA256", "user_id": "9"})}
+    replies = [await client.post("/meta/data-deletion", data=form) for _ in range(3)]
+    assert len({r.json()["confirmation_code"] for r in replies}) == 1
+    async with sessions["admin"]() as session:
+        assert await session.scalar(text("SELECT count(*) FROM deletion_requests")) == 1
+
+
 async def test_live_reach_and_clicks_cover_the_whole_period() -> None:
     """Reach cannot be added up day by day, so it is asked for once for the period."""
     seen: list[dict[str, str]] = []

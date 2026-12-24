@@ -29,6 +29,7 @@ async def crm_world(world: World) -> World:
     await world.sql(
         "UPDATE connections SET external_ids = external_ids || '{\"dataset_id\": \"555\"}'"
     )
+    await world.sql("UPDATE product_installs SET mode = 'supervised' WHERE tenant_id = :t")
     await sync.sync(world.sessions["app"], world.tenant)  # as the 3 hourly job would have
     return world
 
@@ -90,7 +91,7 @@ async def test_nothing_is_sent_without_a_dataset(world: World, alerts: list[Any]
     assert await queued(world) == [("new", "pending")] and not alerts
 
 
-@pytest.mark.parametrize("why", ["writes_off", "kill_switch", "warm_up", "restricted"])
+@pytest.mark.parametrize("why", ["writes_off", "kill_switch", "warm_up", "restricted", "shadow"])
 async def test_events_wait_while_we_may_not_write(
     crm_world: World, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
@@ -100,6 +101,8 @@ async def test_events_wait_while_we_may_not_write(
     elif why == "kill_switch":
         async with tenant_session(crm_world.sessions["app"], crm_world.tenant) as session:
             await killswitch.engage(TenantContext(crm_world.tenant, session), "alice", "stop")
+    elif why == "shadow":
+        await crm_world.sql("UPDATE product_installs SET mode = 'shadow' WHERE tenant_id = :t")
     elif why == "warm_up":
         await crm_world.sql("UPDATE connections SET created_at = now()")
     else:
@@ -140,6 +143,27 @@ async def test_one_refused_event_does_not_block_the_rest(
     assert [e["user_data"]["lead_id"] for _, e in crm_world.meta.events] == [int(LEAD)]
     assert sorted(s for _, s in await queued(crm_world)) == ["pending", "sent"]
     assert len(alerts) == 1  # once a day, not once a run
+
+
+@pytest.mark.parametrize("unknown", [1, 60])
+async def test_finding_refused_events_takes_few_calls(
+    crm_world: World, monkeypatch: pytest.MonkeyPatch, alerts: list[Any], unknown: int
+) -> None:
+    ids = [3_000_000_000_000_000 + n for n in range(60)]
+    for lead_id in ids:
+        await add(crm_world, str(lead_id))
+    crm_world.meta.unknown_leads = set(ids[:unknown])
+    calls: list[int] = []
+    send = crm_world.meta.send_events
+
+    async def counted(*args: Any) -> None:
+        calls.append(len(args[1]))
+        await send(*args)
+
+    monkeypatch.setattr(crm_world.meta, "send_events", counted)
+    await work(crm_world)
+    assert len(calls) <= crm_feedback.MAX_CALLS
+    assert len(crm_world.meta.events) == 60 - unknown
 
 
 async def test_the_live_call_posts_to_the_dataset(monkeypatch: pytest.MonkeyPatch) -> None:

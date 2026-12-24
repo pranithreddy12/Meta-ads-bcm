@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import json
 import os
-import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 from urllib.parse import parse_qs
@@ -536,13 +535,18 @@ async def data_deletion(
     user_id = webhook.deletion_user(secret, form.get("signed_request", [""])[0])
     if user_id is None:
         raise HTTPException(401, "bad signature")
-    code = secrets.token_hex(16)
+    # The same request always gets the same code, so a replay changes nothing.
+    code = hmac.new(secret.encode(), bytes(body), hashlib.sha256).hexdigest()[:32]
     async with sessions() as session, session.begin():
-        await session.execute(
-            text("INSERT INTO deletion_requests (code, meta_user_id) VALUES (:c, :u)"),
+        new = await session.scalar(
+            text(
+                "INSERT INTO deletion_requests (code, meta_user_id) VALUES (:c, :u) "
+                "ON CONFLICT (code) DO NOTHING RETURNING code"
+            ),
             {"c": code, "u": user_id},
         )
-    await alerts.operator("Meta data deletion request", f"Complete it in the console: {code}")
+    if new:
+        await alerts.operator("Meta data deletion request", f"Complete it in the console: {code}")
     return {"url": f"{base.rstrip('/')}/meta/data-deletion/{code}", "confirmation_code": code}
 
 

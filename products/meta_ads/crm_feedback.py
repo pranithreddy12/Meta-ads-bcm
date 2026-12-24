@@ -4,6 +4,7 @@ learn which leads turned into something (DESIGN section 9). Meta's lead id is al
 Payload from Meta's conversion leads pages, read 2026-12-24: an event may be at most 7 days old,
 and one refused event discards its whole batch."""
 
+import asyncio
 import logging
 import os
 from collections.abc import Sequence
@@ -14,7 +15,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import text
 
-from core import alerts, audit
+from core import alerts, audit, policy
 from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import ingest, launch, optimiser
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 
 MAX_AGE = timedelta(days=7)
 BATCH = 1000
+MAX_CALLS = 40  # a run; finding one bad event among a thousand takes about twenty
 # Meta's guidelines for optimising for lead quality [V]; the name of that goal in the API is not
 # confirmed, so a person switches it.
 MONTHLY_LEADS = 250
@@ -56,10 +58,13 @@ def _event(row: Any) -> dict[str, Any]:
 
 
 async def _may_send(ctx: TenantContext, now: datetime) -> bool:
-    """The same things that stop other writes: restriction, warm-up and any kill switch."""
+    """The same things that stop other writes: shadow mode, restriction, warm-up and any kill
+    switch."""
     state = await optimiser.snapshot(ctx, now)
     a = state.account
-    return a is not None and not a.restricted and not a.warming_up and not state.kill_switches
+    if state.operator_mode in (None, "shadow") or state.kill_switches:
+        return False
+    return a is not None and not a.restricted and not a.warming_up
 
 
 async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
@@ -113,21 +118,27 @@ async def _send(
     errors: list[str] = []
     try:
         client = launch.client_for(conn)
-        try:
-            await client.send_events(dataset, [_event(r) for r in rows], test_code)
-            sent = [r.id for r in rows]
-        except AccountRestricted:
-            raise
-        except MetaError:
-            # One refused event discards the batch, so find it by sending them singly.
-            for row in rows:
-                try:
-                    await client.send_events(dataset, [_event(row)], test_code)
-                    sent.append(row.id)
-                except AccountRestricted:
-                    raise
-                except MetaError as error:
+        # One refused event discards its batch, so halve it until the bad ones are alone.
+        parts, calls = [rows], 0
+        pace = policy.load_config().write_pace_seconds
+        while parts and calls < MAX_CALLS:
+            part = parts.pop(0)
+            if calls:
+                await asyncio.sleep(pace)
+            calls += 1
+            try:
+                await client.send_events(dataset, [_event(r) for r in part], test_code)
+                sent += [r.id for r in part]
+            except AccountRestricted:
+                raise
+            except MetaError as error:
+                if len(part) == 1:
                     errors.append(str(error))
+                else:
+                    half = len(part) // 2
+                    parts += [part[:half], part[half:]]
+        if parts and not errors:
+            errors.append("Meta refused events; the rest are tried next hour")
     except AccountRestricted:
         account = conn.ids["ad_account_id"]
         await launch.freeze(app, tenant_id, account)
