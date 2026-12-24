@@ -96,8 +96,10 @@ small signed cap, for the review week.
 ## Data deletion requests
 Meta sends only an app-scoped user id, and we store no Facebook profile, so matching one to a
 client is manual. In `/operator`: find whether that person connected a business (ask them or
-Meta's record), delete what applies, then "Mark done". To delete a whole business on request,
-its owner calls `DELETE /tenants/{id}`, which also removes its files.
+Meta's record), delete what applies, then "Mark done". To delete a whole business on request, use
+"Delete" on its row in `/operator` (or its owner calls `DELETE /tenants/{id}`). Both remove its
+files. If we ever launched ads for it, they must be paused first: we try and read back, and refuse
+unless Meta confirms or you have checked Ads Manager yourself.
 
 No deauthorize callback is built: none of the pages read documents one.
 

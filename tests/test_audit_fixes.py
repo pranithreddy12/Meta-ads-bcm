@@ -11,10 +11,11 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 
+from apps import connect_meta
 from apps.api import deps
 from apps.api.main import app
 from apps.watchdog import pause
-from core import billing
+from core import billing, vault
 from core.db import Sessions
 from core.registry import discover
 from tests.test_api import auth, client, make_tenant  # noqa: F401 - fixture
@@ -245,3 +246,16 @@ async def test_a_product_the_operator_switched_off_stays_off(
     assert await status() == "off"
     assert (await client.put(path, json={"on": True}, headers=auth("op"))).status_code == 204
     assert await status() == "installed"
+
+
+async def test_the_command_line_cannot_share_an_ad_account_either(
+    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions]
+) -> None:
+    async def run(user: str) -> None:
+        tenant = UUID((await business(client, user)).rsplit("/", 1)[1])
+        ids = {"page_id": unique_page(fake), "ad_account_id": "act_1", "dataset_id": "555"}
+        await connect_meta.connect(sessions["admin"], tenant, ids, vault.Secret("t"))
+
+    await run("amy")
+    with pytest.raises(ValueError, match="ad account"):
+        await run("ben")

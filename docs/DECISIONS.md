@@ -224,3 +224,20 @@ clients. The pack is docs/APP_REVIEW.md.
   automatically, because Meta sends only an app-scoped user id.
 - Privacy, terms and deletion pages are drafts, not legal advice.
 - Reach and clicks are read once for the last 7 days, not added up day by day.
+
+## Audit fixes for phases 7 to 9 (2026-12-24)
+- Cancelled months are never billed (`subscriptions.months_before`, core_0010).
+- A business is deleted only once any ads we launched are confirmed paused, or the person
+  deleting says they checked Ads Manager.
+- One business per Page and per ad account. Reconnecting releases the old ones. Connections made
+  before this have no ad account route until they reconnect.
+- **Lead stages are held while the product is in shadow mode** (judgement call). DESIGN says send
+  events from day one; shadow is documented as writing nothing. Held events go once the mode is
+  supervised, and expire after seven days. To reverse: the mode check in
+  `crm_feedback._may_send`.
+- Refused event batches are halved, at most 40 calls a run.
+- The operator can switch a product off for one client. Only the operator can switch it back on.
+  It stops jobs and events, not ads already running: that is what the stop switches are for.
+- Margin shown to the operator is money paid less AI cost only.
+- Clients choose lead questions from their industry pack only, because scoring reads those keys.
+- Not built: photo upload. Nothing in the ad renderer could use a photo yet.
