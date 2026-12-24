@@ -4,5 +4,6 @@
 daily_overspend: 1.75
 max_writes_per_day: 10
 max_consecutive_errors: 3
+write_pace_seconds: 2
 max_spend_data_age_minutes: 240
 approval_ttl_minutes: 5

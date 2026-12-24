@@ -29,6 +29,7 @@ class PolicyConfig(BaseModel):
     max_consecutive_errors: int
     max_spend_data_age_minutes: int
     approval_ttl_minutes: int
+    write_pace_seconds: float = 2
 
 
 def load_config(path: Path = Path("config/policy.yaml")) -> PolicyConfig:
