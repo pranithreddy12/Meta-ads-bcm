@@ -3,5 +3,5 @@ version: 1
 needs_connections: [meta_business]
 needs_brain_fields: [offer, audience, locations, claims, brand_kit]
 publishes: [lead.created]
-consumes: []
+consumes: [lead.created, lead.stage_changed]
 meters: [managed_ad_spend, ai_cost]

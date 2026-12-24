@@ -42,6 +42,8 @@ class SimulatedMeta(SimulatedChecks):
         self.owner: dict[str, str] = {}  # object id -> ad account
         self.restricted: set[str] = set()
         self.faults: list[Fault] = []  # each is consumed by the next write
+        self.events: list[tuple[str, dict[str, Any]]] = []
+        self.unknown_leads: set[int] = set()
         self.writes = 0
 
     def _write(self, account_id: str) -> Fault | None:
@@ -147,6 +149,13 @@ class SimulatedMeta(SimulatedChecks):
         assert self.account is not None
         rows = sum(r.spend for r in self.account.rows if r.campaign_id == object_id)
         return self.account.lifetime.get(object_id, rows)
+
+    async def send_events(
+        self, dataset_id: str, events: list[dict[str, Any]], test_code: str | None = None
+    ) -> None:
+        if any(e["user_data"]["lead_id"] in self.unknown_leads for e in events):
+            raise MetaError("unknown lead_id")  # Meta discards the whole batch
+        self.events += [(dataset_id, e) for e in events]
 
     async def delete(self, object_id: str) -> None:
         self._write(self.owner.get(object_id, ""))

@@ -1,6 +1,6 @@
 # Live test
 
-Four stages. **Each needs the owner's approval before it starts**, and a yes for one stage is
+Five stages. **Each needs the owner's approval before it starts**, and a yes for one stage is
 not a yes for the next. Nothing below has been run against real Meta. Stop at the first
 surprise and write down what you saw.
 
@@ -112,3 +112,19 @@ After each test below, release the switch and restart the campaign **by hand** i
   It decides `report_lag_hours`.
 
 Then end the test: pause the campaign, `META_LIVE_WRITE=0`.
+
+## E. CRM stages reach Meta (phase 7 gate)
+
+Separate approval. Needs stage B's test lead, a CRM dataset made in Events Manager (Connect
+data sources, CRM) and warm-up over. Reconnect with its id:
+`python -m apps.connect_meta TENANT_ID PAGE_ID AD_ACCOUNT_ID CONSENT_KEY "TEXT" DATASET_ID`.
+Set `META_TEST_EVENT_CODE` to the code in Events Manager's Test Events tab, and
+`META_LIVE_WRITE=1` for the worker **with nothing waiting to launch or change**.
+
+- [ ] Move the test lead to contacted, then qualified, in the CRM. The `crm_events` job runs
+  hourly.
+- [ ] Both, and the first "new" stage, show in Test Events within the hour, matched by lead id.
+- [ ] No `CRM events not accepted by Meta` email. If one arrives, keep its reason: the payload
+  wrapper, permission or reply shape may be wrong on our side.
+- [ ] Remove `META_TEST_EVENT_CODE` and set `META_LIVE_WRITE=0`. Test events still count in
+  Meta's data.

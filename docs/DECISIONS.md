@@ -178,3 +178,18 @@ Choices made while fixing, each open to the owner:
 - Moving to shadow skips preflight and does not restart a stopped write queue.
 - Meta spend caps are not updated in shadow mode; the old cap stays.
 
+## Phase 7: CRM feedback (2026-12-24)
+
+Built on the owner's "proceed with next phase". The gate (events matched in Events Manager) is
+**not met**: nothing has been sent to real Meta.
+
+- Every stage of a Meta lead is sent once, the first time it is reached. Only Meta's lead id is
+  sent: no name, email or phone. A lead Meta cannot match by id is not matched at all.
+- Sending is a write to Meta: it needs the live write flags, and waits during warm-up, on a
+  restricted account and under any kill switch. After 7 days an event is dropped and you are told.
+- **The goal is not switched automatically**, unlike DESIGN section 9. The API name of
+  "Conversion Leads" was not on the pages read. You get one email when an account qualifies
+  (250 leads in 30 days, 1% to 40% qualified within 28 days) and switch it in Ads Manager.
+- Unverified: the reply to the events call, the token permission it needs, and whether CRM
+  events must be wrapped in `data` (we do, as the general Conversions API page shows).
+- The client's privacy policy should say that lead stages are shared with Meta.

@@ -277,3 +277,14 @@ class LiveMeta(Checks):
 
     async def delete(self, object_id: str) -> None:
         await self._post(_number(object_id), {"status": "DELETED"})
+
+    async def send_events(
+        self, dataset_id: str, events: list[dict[str, Any]], test_code: str | None = None
+    ) -> None:
+        test = {"test_event_code": test_code} if test_code else {}
+        body = await self._post(
+            f"{_number(dataset_id)}/events", {"data": json.dumps(events), **test}
+        )
+        if body.get("events_received") != len(events):  # the reply's shape is unverified
+            raise MetaError("Meta did not confirm receiving the events")
+

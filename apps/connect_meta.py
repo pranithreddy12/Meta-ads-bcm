@@ -1,6 +1,7 @@
 """Operator step until onboarding exists (phase 8). Uses DATABASE_URL_MIGRATOR.
 
 python -m apps.connect_meta TENANT_ID PAGE_ID AD_ACCOUNT_ID CONSENT_CHECKBOX_KEY "CONSENT TEXT"
+    [CRM_DATASET_ID]   without it no lead stages are sent back to Meta
 The token is asked for, so it never lands in shell history."""
 
 import asyncio
@@ -59,13 +60,15 @@ async def connect(
 
 
 def main() -> None:
-    tenant, page, account, consent_key, consent_text = sys.argv[1:]
+    tenant, page, account, consent_key, consent_text, *dataset = sys.argv[1:]
     ids = {
         "page_id": page,
         "ad_account_id": account,
         "consent_key": consent_key,
         "consent_text": consent_text,
     }
+    if dataset:
+        ids["dataset_id"] = dataset[0]
     token = vault.Secret(getpass.getpass("Meta access token: "))
     asyncio.run(
         connect(make_sessions(os.environ["DATABASE_URL_MIGRATOR"]), UUID(tenant), ids, token)

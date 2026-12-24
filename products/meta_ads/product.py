@@ -6,6 +6,7 @@ from core.contract import Action, CheckResult, EventHandler, Health, JobSpec, Te
 from core.registry import load_manifest
 from products.meta_ads import (
     changes,
+    crm_feedback,
     generate,
     ingest,
     launch,
@@ -37,11 +38,12 @@ class MetaAds:
             JobSpec("reconcile", timedelta(minutes=15), reconcile.reconcile),
             JobSpec("health", timedelta(days=1), preflight.health),
             JobSpec("rejections", timedelta(minutes=15), rejected.run),
+            JobSpec("crm_events", timedelta(hours=1), crm_feedback.run),
             JobSpec("spend_caps", timedelta(hours=1), spend_caps.run),
         ]
 
     def consumers(self) -> Mapping[str, EventHandler]:
-        return {}
+        return {"lead.created": crm_feedback.queue, "lead.stage_changed": crm_feedback.queue}
 
     async def preflight(self, ctx: TenantContext) -> Sequence[CheckResult]:
         return await preflight.run(ctx)

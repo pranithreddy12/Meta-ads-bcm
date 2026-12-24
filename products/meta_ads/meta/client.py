@@ -83,6 +83,12 @@ class MetaClient(Protocol):
 
     async def set_budget(self, object_id: str, daily_budget_minor: int) -> None: ...
 
+    async def send_events(
+        self, dataset_id: str, events: list[dict[str, Any]], test_code: str | None = None
+    ) -> None:
+        """Conversions API. Raises MetaError if any event is refused: none are kept then."""
+        ...
+
     async def delete(self, object_id: str) -> None:
         """A campaign takes its ad sets and ads with it."""
         ...

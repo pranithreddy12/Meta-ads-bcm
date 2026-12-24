@@ -120,3 +120,8 @@ checks token and account health daily, and looks for rejected ads every 15 minut
 
 Restart the API, worker and watchdog. `core_0006` or `meta_ads_0006` failing means a row
 already points at another tenant's row: stop and investigate, do not delete it blindly.
+
+## CRM feedback to Meta
+The hourly `crm_events` job sends new lead stages to the dataset given to `apps.connect_meta`.
+Connections made without one send nothing; run `connect_meta` again with the dataset id.
+Set `META_TEST_EVENT_CODE` only while testing with Events Manager's Test Events tool.

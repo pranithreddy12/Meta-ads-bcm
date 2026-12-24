@@ -34,7 +34,7 @@ webhooks getting-started and "webhooks for leadgen"; lead ads retrieving and cre
 5. [ ] Lead form with a consent checkbox. Note its `checkbox_key` and exact wording.
 6. [ ] Sign up, create the tenant, install `meta_ads` and `followup`, set the legal name and
    the brain facts `offer`, `booking_link`, `contact_email`, `niche_pack`.
-7. [ ] `uv run python -m apps.connect_meta TENANT PAGE AD_ACCOUNT CHECKBOX_KEY "CONSENT TEXT"`
+7. [ ] `uv run python -m apps.connect_meta TENANT PAGE AD_ACCOUNT CHECKBOX_KEY "CONSENT TEXT" DATASET`
 8. [ ] Send a test lead with Meta's lead ads testing tool, using your own email.
 9. [ ] Measure (as database admin):
 
