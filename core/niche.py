@@ -7,6 +7,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
+from core.contract import TenantContext
 from core.db import Sessions
 
 
@@ -53,6 +54,16 @@ async def load_packs(admin: Sessions, folder: Path = Path("niches")) -> None:
             )
             if not same:
                 raise ValueError(f"{path}: changed without raising its version")
+
+
+async def latest(ctx: TenantContext, key: str) -> NichePack | None:
+    data = await ctx.session.scalar(
+        text(
+            "SELECT data FROM niche_pack_versions WHERE key = :k ORDER BY version DESC LIMIT 1"
+        ),
+        {"k": key},
+    )
+    return None if data is None else NichePack.model_validate(data)
 
 
 if __name__ == "__main__":

@@ -26,3 +26,11 @@ The policy engine checks switches on each write. Pauses are still allowed.
 ## Rotate the vault key
 Add a new id to `VAULT_KEYS`, point `VAULT_KEY_ID` at it, restart. Keep old ids: existing
 tokens are decrypted with the key they were written with.
+
+## A lead was not contacted
+1. `webhook_events`: was it received? `outcome` shows why it failed (`unknown_page`,
+   `not_connected`, an error class).
+2. `messages.status`: `queued` (kill switch, or no legal name / contact_email), `suppressed`,
+   `expired`, `failed`, `sending` (worker died mid-send: check the provider before resending),
+   `simulated` (EMAIL_MODE is not smtp).
+3. No message row: no consent ticked, no email, or a brain fact or niche pack is missing.

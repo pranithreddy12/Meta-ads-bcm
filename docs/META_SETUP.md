@@ -15,3 +15,35 @@ See DESIGN.md section 13.
 - [ ] App owned by the pilot client's business portfolio
 - [ ] Ad account id, Page and dataset for Workforce Ignite
 - [ ] A public HTTPS URL for lead webhooks
+
+## Phase 2 gate: a real test lead contacted in under 2 minutes
+Check each step against Meta's current pages. Docs used (read 2026-12-24): Graph API
+webhooks getting-started and "webhooks for leadgen"; lead ads retrieving and create.
+
+1. [ ] Meta app in the pilot client's business portfolio. Permissions: `leads_retrieval`,
+   `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`,
+   `ads_management`.
+2. [ ] Run the API and worker on a public HTTPS URL. Set `PUBLIC_URL`, `META_APP_SECRET`,
+   `META_VERIFY_TOKEN`, `UNSUBSCRIBE_SECRET`, the vault keys and the SMTP settings,
+   `EMAIL_MODE=smtp`, `META_LIVE_READ=1`, `META_LIVE_ALLOWED_AD_ACCOUNTS=<ad account id>`.
+   This is not a development machine (decision 5).
+3. [ ] App dashboard, Webhooks, Page: callback `<PUBLIC_URL>/webhooks/meta`, your verify
+   token, subscribe to `leadgen`.
+4. [ ] Subscribe the Page: `POST /{page-id}/subscribed_apps?subscribed_fields=leadgen` with a
+   Page access token (use Graph API Explorer; do not paste tokens into shell history).
+5. [ ] Lead form with a consent checkbox. Note its `checkbox_key` and exact wording.
+6. [ ] Sign up, create the tenant, install `meta_ads` and `followup`, set the legal name and
+   the brain facts `offer`, `booking_link`, `contact_email`, `niche_pack`.
+7. [ ] `uv run python -m apps.connect_meta TENANT PAGE AD_ACCOUNT CHECKBOX_KEY "CONSENT TEXT"`
+8. [ ] Send a test lead with Meta's lead ads testing tool, using your own email.
+9. [ ] Measure (as database admin):
+
+```sql
+SELECT l.created_at AS lead_in, m.sent_at, m.sent_at - l.created_at AS took, m.status
+  FROM leads l JOIN conversations c ON c.lead_id = l.id
+  JOIN messages m ON m.conversation_id = c.id ORDER BY l.created_at DESC LIMIT 5;
+```
+`lead_in` is when we stored the lead; also compare with the time you pressed submit.
+
+To confirm from the first real lead: the signature check passes (HMAC-SHA256 is our reading of
+the docs), and the form's field names (`full_name`, `email` or `work_email`, `phone_number`).

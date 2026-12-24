@@ -10,6 +10,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.db import Sessions
+
 
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -78,7 +80,7 @@ class ActionResult:
 class JobSpec:
     name: str
     every: timedelta
-    run: Callable[[TenantContext], Awaitable[None]]
+    run: Callable[[Sessions, UUID], Awaitable[None]]  # opens its own transactions
 
 
 @dataclass(frozen=True)

@@ -47,3 +47,16 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 - The migrator database user must be a superuser or have BYPASSRLS (operator kill switch).
 - Deferred: brand asset upload and object storage (with creative, phase 4); revoking Meta
   tokens on account deletion (with connections, phase 2).
+
+## Phase 2
+- A first reply needs the ticked consent box, even though it answers an enquiry.
+- Email is sent at most once. A crash mid-send leaves `sending`; a failure leaves `failed`.
+  Neither is retried automatically.
+- A queued email older than 24 hours expires. A kill switch holds it until then.
+- `JobSpec.run` takes (sessions, tenant id) and manages its own transactions.
+- `meta_ads` consumes nothing yet; `lead.stage_changed` is consumed in phase 7.
+- Live lead reads need `META_LIVE_READ=1` and an allowlisted ad account. No Meta writes exist.
+- The webhook answers after storing ids only. The worker fetches, retrying with backoff; the
+  15 minute backfill (24 hour window) covers what it gives up on.
+- Email goes through SMTP, so any provider works. Phone and SMS follow-up are not built.
+- Lead and Leads screens are not built: there is no web app yet.

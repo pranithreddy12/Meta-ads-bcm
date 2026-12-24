@@ -2,30 +2,58 @@
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 
 from celery import Celery
 
 from core import redact
-from core.db import make_sessions
+from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
+from core.scheduler import run_job
+from products.meta_ads import ingest
+from simulator.leads import SimulatedLeads
 
 redact.install()
+if os.environ.get("META_LIVE_READ") != "1":
+    ingest.simulated_source = SimulatedLeads()
+
 celery = Celery("platform", broker=os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
-celery.conf.beat_schedule = {"outbox": {"task": "outbox.dispatch", "schedule": 5.0}}
+celery.conf.beat_schedule = {
+    "outbox": {"task": "outbox.dispatch", "schedule": 5.0},
+    "webhooks": {"task": "webhooks.meta", "schedule": 5.0},
+    **{
+        f"{key}.{job.name}": {"task": "product.job", "schedule": job.every, "args": (key, job.name)}
+        for key, product in discover().items()
+        for job in product.jobs()
+    },
+}
 
 
-async def _dispatch() -> int:
-    # New engines per run: asyncpg connections cannot cross event loops.
-    relay = make_sessions(os.environ["DATABASE_URL_RELAY"])
-    app = make_sessions(os.environ["DATABASE_URL"])
-    try:
-        return await dispatch_pending(relay, app, discover())
-    finally:
-        await relay.kw["bind"].dispose()
-        await app.kw["bind"].dispose()
+def _run(work: Callable[[Sessions, Sessions], Awaitable[int]]) -> int:
+    async def go() -> int:
+        # New engines per run: asyncpg connections cannot cross event loops.
+        relay = make_sessions(os.environ["DATABASE_URL_RELAY"])
+        app = make_sessions(os.environ["DATABASE_URL"])
+        try:
+            return await work(relay, app)
+        finally:
+            await relay.kw["bind"].dispose()
+            await app.kw["bind"].dispose()
+
+    return asyncio.run(go())
 
 
 @celery.task(name="outbox.dispatch")  # type: ignore[untyped-decorator]
 def dispatch() -> int:
-    return asyncio.run(_dispatch())
+    return _run(lambda relay, app: dispatch_pending(relay, app, discover()))
+
+
+@celery.task(name="webhooks.meta")  # type: ignore[untyped-decorator]
+def webhooks() -> int:
+    return _run(lambda relay, app: ingest.process_webhooks(app))
+
+
+@celery.task(name="product.job")  # type: ignore[untyped-decorator]
+def product_job(key: str, name: str) -> int:
+    return _run(lambda relay, app: run_job(relay, app, discover(), key, name))

@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 from collections.abc import AsyncIterator
@@ -7,15 +8,17 @@ from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
 from apps.api.auth import current_user
-from core import audit, killswitch, mandates, redact, tenancy
+from core import audit, crm, email, killswitch, mandates, redact, registry, tenancy
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
+from products.meta_ads import webhook
 
 redact.install()
 app = FastAPI(title="Automation Platform")
@@ -224,3 +227,121 @@ async def audit_log(m: Member = MEMBER) -> list[dict[str, Any]]:
         "SELECT created_at, actor, action, target, mandate_version FROM audit_log "
         "ORDER BY created_at DESC LIMIT 200",
     )
+
+
+class LegalName(BaseModel):
+    legal_name: str = Field(min_length=2, max_length=200, pattern=r"^[^\r\n]+$")
+
+
+@app.put("/tenants/{tenant_id}/legal-name", status_code=204)
+async def set_legal_name(body: LegalName, m: Member = OWNER) -> None:
+    await m.ctx.session.execute(
+        text("UPDATE tenants SET legal_name = :n WHERE id = :id"),
+        {"n": body.legal_name, "id": m.ctx.tenant_id},
+    )
+    await audit.record(
+        m.ctx.session, m.ctx.tenant_id, m.user, "tenant.legal_name", str(m.ctx.tenant_id)
+    )
+
+
+@app.post("/tenants/{tenant_id}/products/{product_key}", status_code=204)
+async def install_product(
+    product_key: str,
+    m: Member = OWNER,
+    sessions: Sessions = Depends(get_sessions),
+) -> None:
+    product = discover().get(product_key)
+    if product is None:
+        raise HTTPException(404, "not found")
+    await registry.install(sessions, m.ctx.tenant_id, product)
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "product.installed", product_key)
+
+
+@app.get("/tenants/{tenant_id}/leads")
+async def leads(m: Member = MEMBER) -> list[dict[str, Any]]:
+    return await rows(
+        m,
+        "SELECT l.id, l.created_at, l.score, c.name, c.email, c.phone FROM leads l "
+        "JOIN contacts c ON c.id = l.contact_id ORDER BY l.created_at DESC LIMIT 200",
+    )
+
+
+@app.get("/tenants/{tenant_id}/leads/{lead_id}")
+async def lead(lead_id: UUID, m: Member = MEMBER) -> dict[str, Any]:
+    found = await crm.get_lead(m.ctx, lead_id)
+    if found is None:
+        raise HTTPException(404, "not found")
+    return found
+
+
+class Stage(BaseModel):
+    stage: Literal["new", "contacted", "qualified", "booked", "won", "lost"]
+
+
+@app.post("/tenants/{tenant_id}/leads/{lead_id}/stage", status_code=204)
+async def set_stage(lead_id: UUID, body: Stage, m: Member = MEMBER) -> None:
+    if await crm.get_lead(m.ctx, lead_id) is None:
+        raise HTTPException(404, "not found")
+    await crm.set_stage(m.ctx, lead_id, body.stage, m.user)
+
+
+# ---- public: Meta webhook and unsubscribe ----
+
+
+@app.get("/webhooks/meta", response_class=PlainTextResponse)
+async def verify_webhook(request: Request) -> str:
+    query = request.query_params
+    expected = os.environ.get("META_VERIFY_TOKEN")
+    if (
+        not expected
+        or query.get("hub.mode") != "subscribe"
+        or query.get("hub.verify_token") != expected
+    ):
+        raise HTTPException(403, "forbidden")
+    return query.get("hub.challenge", "")
+
+
+@app.post("/webhooks/meta")
+async def meta_webhook(
+    request: Request,
+    x_hub_signature_256: str = Header(""),
+    sessions: Sessions = Depends(get_sessions),
+) -> dict[str, bool]:
+    secret = os.environ.get("META_APP_SECRET")
+    if not secret:
+        raise HTTPException(503, "webhook not configured")
+    body = await request.body()
+    if not webhook.valid_signature(secret, body, x_hub_signature_256):
+        raise HTTPException(401, "bad signature")
+    await webhook.accept(sessions, body)
+    return {"ok": True}
+
+
+def signed(tenant_id: UUID, contact_id: UUID, signature: str) -> None:
+    expected = email.unsubscribe_signature(tenant_id, contact_id)
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
+        raise HTTPException(404, "not found")
+
+
+@app.get("/u/{tenant}/{contact}/{signature}", response_class=HTMLResponse)
+async def unsubscribe_page(tenant: UUID, contact: UUID, signature: str) -> str:
+    """A click only shows the button: mail scanners follow links."""
+    signed(tenant, contact, signature)
+    return '<form method="post"><button>Unsubscribe me</button></form>'
+
+
+@app.post("/u/{tenant}/{contact}/{signature}", response_class=HTMLResponse)
+async def unsubscribe(
+    tenant: UUID,
+    contact: UUID,
+    signature: str,
+    sessions: Sessions = Depends(get_sessions),
+) -> str:
+    signed(tenant, contact, signature)
+    async with tenant_session(sessions, tenant) as session:
+        address = await session.scalar(
+            text("SELECT email FROM contacts WHERE id = :id"), {"id": contact}
+        )
+        if address:
+            await crm.suppress(TenantContext(tenant, session), "email", address, "unsubscribed")
+    return "<p>You are unsubscribed.</p>"

@@ -1,7 +1,7 @@
 # Automation Platform
 
 Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
-Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **1**.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **2**.
 
 ## Run
 

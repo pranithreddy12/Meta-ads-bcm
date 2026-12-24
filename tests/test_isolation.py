@@ -6,8 +6,9 @@ from sqlalchemy.exc import DBAPIError
 
 from core.db import Sessions, tenant_session
 
-# tenants is isolated on id; the other two hold no tenant data.
-GLOBAL_TABLES = {"alembic_version", "tenants", "deletion_log", "niche_pack_versions"}
+# tenants is isolated on id; the rest are global by design.
+GLOBAL_TABLES = {"alembic_version", "tenants", "deletion_log", "niche_pack_versions",
+                 "webhook_events", "webhook_routes"}
 
 
 async def test_every_table_forces_row_level_security(sessions: dict[str, Sessions]) -> None:
@@ -60,10 +61,24 @@ async def test_tenants_see_and_write_only_their_own_rows(
             await session.execute(insert, {"t": a})
 
 
-async def test_relay_can_read_only_the_outbox(sessions: dict[str, Sessions]) -> None:
+async def test_relay_reads_only_what_dispatch_and_scheduling_need(
+    sessions: dict[str, Sessions],
+) -> None:
+    async with sessions["admin"]() as session:
+        columns = await session.execute(
+            text(
+                "SELECT table_name, column_name FROM information_schema.column_privileges "
+                "WHERE grantee = 'platform_relay' AND privilege_type = 'SELECT'"
+            )
+        )
+        readable: dict[str, set[str]] = {}
+        for table, column in columns:
+            readable.setdefault(table, set()).add(column)
+    assert set(readable) == {"outbox", "product_installs"}
+    assert readable["product_installs"] == {"tenant_id", "product_key", "status"}
     with pytest.raises(DBAPIError, match="permission denied"):
         async with sessions["relay"]() as session:
-            await session.execute(text("SELECT * FROM product_installs"))
+            await session.execute(text("SELECT settings FROM product_installs"))
 
 
 async def test_global_tables_are_not_writable_or_readable_by_the_app(

@@ -1,0 +1,6 @@
+key: followup
+version: 1
+needs_brain_fields: [offer, booking_link, contact_email, niche_pack]
+publishes: [lead.stage_changed]
+consumes: [lead.created]
+meters: []
