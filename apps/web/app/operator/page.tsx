@@ -1,7 +1,7 @@
 "use client";
 
 import { SignInButton } from "@clerk/nextjs";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../useApi";
 
 type Client = {
@@ -18,8 +18,12 @@ type Client = {
   plan: string | null;
   paid_minor: number;
   due_minor: number;
+  margin_usd_minor: number;
+  products: Record<string, string>;
   unpaid: { id: string; item: string; amount_minor: number; due: string }[];
 };
+
+type Decision = { created_at: string; rule: string; target: string; reason: string; mode: string };
 
 function health(c: Client): string {
   if ((c.account_status !== null && c.account_status !== 1) || (c.errors ?? 0) >= 3) return "red";
@@ -31,6 +35,7 @@ export default function Operator() {
   const { isLoaded, isSignedIn, call } = useApi();
   const [clients, setClients] = useState<Client[]>([]);
   const [message, setMessage] = useState("");
+  const [review, setReview] = useState<{ name: string; rows: Decision[] } | null>(null);
   const [deletions, setDeletions] = useState<{ code: string; meta_user_id: string }[]>([]);
 
   const run = useCallback(
@@ -59,6 +64,31 @@ export default function Operator() {
     if (reason) void run(() => call("operator/kill-switch", "POST", { on, reason }));
   };
 
+  const remove = (c: Client) => {
+    const name = window.prompt(`This deletes ${c.name} and all its data. Type its name to confirm.`);
+    if (!name) return;
+    const checked = window.confirm(
+      "OK: I checked Ads Manager and nothing of ours is running.\n" +
+        "Cancel: pause their ads now and delete only if Meta confirms.",
+    );
+    void run(() =>
+      call(`operator/tenants/${c.id}`, "DELETE", { confirm_name: name, ads_checked: checked }),
+    );
+  };
+
+  function narrow(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void run(() =>
+      call("operator/kill-switch", "POST", {
+        on: form.get("on") === "on",
+        scope: form.get("scope"),
+        target: form.get("target"),
+        reason: form.get("reason"),
+      }),
+    );
+  }
+
   return (
     <main>
       <header>
@@ -81,6 +111,7 @@ export default function Operator() {
             <tr>
               <th>Client</th><th>Health</th><th>Mode</th><th>Stuck</th><th>Waiting</th>
               <th>AI cost (US$)</th><th>Plan</th><th>Paid</th><th>Due</th>
+              <th>Margin (US$)</th><th>Products</th><th></th>
             </tr>
           </thead>
           <tbody>
@@ -129,11 +160,72 @@ export default function Operator() {
                     </button>
                   ))}
                 </td>
+                <td>{(c.margin_usd_minor / 100).toFixed(2)}</td>
+                <td>
+                  {Object.entries(c.products).map(([key, status]) => (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={status === "installed"}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          if (on || window.confirm(`Switch ${key} off for ${c.name}? Ads already running keep running.`)) {
+                            void run(() => call(`operator/tenants/${c.id}/products/${key}`, "PUT", { on }));
+                          }
+                        }}
+                      />
+                      {key}
+                    </label>
+                  ))}
+                </td>
+                <td>
+                  <button
+                    onClick={() =>
+                      void run(async () => {
+                        const rows = await call<Decision[]>(`operator/tenants/${c.id}/decisions`);
+                        setReview({ name: c.name, rows });
+                      })
+                    }
+                  >
+                    Decisions
+                  </button>
+                  <button onClick={() => remove(c)}>Delete</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <p>Margin is money paid less AI cost. Message costs and your hours are not counted.</p>
+
+      {review && (
+        <>
+          <h2>Decisions for {review.name}, last 14 days</h2>
+          {review.rows.length === 0 && <p>None.</p>}
+          <ul>
+            {review.rows.map((d, i) => (
+              <li key={i}>
+                {new Date(d.created_at).toLocaleDateString()} [{d.mode}] {d.rule} on {d.target}: {d.reason}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <h2>Stop one product or ad account</h2>
+      <form onSubmit={narrow}>
+        <label>
+          Scope{" "}
+          <select name="scope">
+            <option value="product">product</option>
+            <option value="account">ad account</option>
+          </select>
+        </label>
+        <label>Product key or act_ id <input name="target" required /></label>
+        <label>Reason <input name="reason" required /></label>
+        <label><input type="checkbox" name="on" defaultChecked /> Stop (untick to release)</label>
+        <button>Apply</button>
+      </form>
     </main>
   );
 }

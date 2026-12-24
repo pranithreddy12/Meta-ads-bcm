@@ -82,22 +82,6 @@ export default function Dashboard() {
           minor / 100,
         );
 
-  async function pause() {
-    if (!window.confirm("Stop all automation and pause your ads?")) return;
-    try {
-      const reply = await call("kill-switches", { method: "POST", body: JSON.stringify({}) });
-      const { ads } = (await reply.json()) as { ads: "paused" | "not_confirmed" };
-      setMessage(
-        ads === "paused"
-          ? "Paused. Automation is stopped and Meta confirms your ads are paused."
-          : "Automation is stopped, but we could NOT confirm your ads are paused. " +
-              "Pause them in Ads Manager now. We have been alerted and keep trying.",
-      );
-    } catch (e) {
-      setMessage(`Not paused: ${(e as Error).message}. Pause in Ads Manager if it is urgent.`);
-    }
-  }
-
   async function answer(id: string, step: "approve" | "reject") {
     try {
       await call(`meta-ads/changes/${id}/${step}`, { method: "POST" });
@@ -109,16 +93,7 @@ export default function Dashboard() {
 
   return (
     <main>
-      <header>
-        <h1>Last 7 days</h1>
-        <button className="stop" onClick={pause}>
-          Pause everything
-        </button>
-      </header>
-      <p>
-        <a href={`/t/${tenantId}/leads`}>Leads</a> · <a href={`/t/${tenantId}/ads`}>Ads</a> ·{" "}
-        <a href={`/t/${tenantId}/onboarding`}>Setup and billing</a>
-      </p>
+      <h1>Last 7 days</h1>
       {message && <p role="status">{message}</p>}
       {data && (
         <>

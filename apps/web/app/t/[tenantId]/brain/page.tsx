@@ -1,0 +1,134 @@
+"use client";
+
+import { SignInButton } from "@clerk/nextjs";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useApi } from "../../../useApi";
+
+type Fact = { key: string; value: unknown; confirmed_at: string | null };
+type Questions = { available: { key: string; label: string }[]; chosen: string[] };
+// Edited with their own controls below.
+const HIDDEN = ["brand_kit", "lead_questions"];
+
+export default function Brain() {
+  const { tenantId } = useParams<{ tenantId: string }>();
+  const { isLoaded, isSignedIn, call, upload } = useApi();
+  const base = `tenants/${encodeURIComponent(tenantId)}`;
+  const [facts, setFacts] = useState<Fact[]>([]);
+  const [questions, setQuestions] = useState<Questions | null>(null);
+  const [message, setMessage] = useState("");
+
+  const run = useCallback(
+    async (work?: () => Promise<unknown>, done = "") => {
+      setMessage("");
+      try {
+        await work?.();
+        setFacts(await call<Fact[]>(`${base}/brain/facts`));
+        setQuestions(await call<Questions>(`${base}/meta-ads/lead-questions`).catch(() => null));
+        setMessage(done);
+      } catch (e) {
+        setMessage((e as Error).message);
+      }
+    },
+    [base, call],
+  );
+
+  useEffect(() => {
+    if (isSignedIn) void run();
+  }, [isSignedIn, run]);
+
+  if (!isLoaded) return <p>Loading…</p>;
+  if (!isSignedIn) return <SignInButton />;
+
+  const submit = (work: (form: FormData) => Promise<unknown>, done: string) =>
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      void run(() => work(form), done);
+    };
+
+  // A list stays a list: one item a line. Country codes may also be typed with commas.
+  const saveFact = ({ key, value: before }: Fact) =>
+    submit((form) => {
+      const typed = String(form.get("value"));
+      const split = key === "locations" ? /[\s,]+/ : /\n/;
+      return call(`${base}/brain/facts/${key}`, "PUT", {
+        value: Array.isArray(before) ? typed.split(split).map((x) => x.trim()).filter(Boolean) : typed,
+      });
+    }, "Saved and confirmed.");
+
+  const shown = (value: unknown) => (Array.isArray(value) ? value.join("\n") : String(value));
+
+  return (
+    <main>
+      <h1>Business Brain</h1>
+      <p>Ads and follow-up use only what you have confirmed.</p>
+      {message && <p role="status">{message}</p>}
+
+      <h2>Read my website</h2>
+      <form
+        onSubmit={submit(
+          (form) => call(`${base}/brain/read-website`, "POST", { url: form.get("url") }),
+          "Drafts added below and on the Ads page. Check and confirm each one.",
+        )}
+      >
+        <label>Website <input name="url" type="url" required placeholder="https://" /></label>
+        <button>Read</button>
+      </form>
+
+      <h2>Facts</h2>
+      {facts.filter((f) => !HIDDEN.includes(f.key)).map((f) => (
+        <form key={`${f.key}:${shown(f.value)}`} onSubmit={saveFact(f)}>
+          <label>
+            {f.key.replace(/_/g, " ")}{" "}
+            {Array.isArray(f.value) ? (
+              <textarea name="value" required defaultValue={shown(f.value)} cols={60} rows={3} />
+            ) : (
+              <input name="value" required defaultValue={shown(f.value)} size={60} />
+            )}
+          </label>
+          <button>{f.confirmed_at ? "Save" : "Confirm"}</button>
+        </form>
+      ))}
+
+      <h2>Logo</h2>
+      <p>PNG or JPEG, at most 1 MB. New ads use it.</p>
+      <input
+        type="file"
+        aria-label="Logo file"
+        accept="image/png,image/jpeg"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void run(() => upload(`${base}/brand-assets/logo`, file), "Logo saved.");
+        }}
+      />
+
+      {questions && (
+        <>
+          <h2>Lead form questions</h2>
+          <p>Up to three. New launches ask them.</p>
+          <form
+            key={questions.chosen.join()}
+            onSubmit={submit(
+              (form) => call(`${base}/meta-ads/lead-questions`, "PUT", { keys: form.getAll("q") }),
+              "Questions saved.",
+            )}
+          >
+            {questions.available.map((q) => (
+              <label key={q.key}>
+                <input
+                  type="checkbox"
+                  name="q"
+                  value={q.key}
+                  defaultChecked={questions.chosen.includes(q.key)}
+                />{" "}
+                {q.label}
+              </label>
+            ))}
+            <button>Save questions</button>
+          </form>
+        </>
+      )}
+    </main>
+  );
+}

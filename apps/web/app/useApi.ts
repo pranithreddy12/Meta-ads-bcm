@@ -26,5 +26,27 @@ export function useApi() {
     },
     [getToken],
   );
-  return { isLoaded, isSignedIn, call };
+  /** For files: images need the sign-in header, so a plain <img src> cannot fetch them. */
+  const blob = useCallback(
+    async (path: string): Promise<Blob> => {
+      const response = await fetch(`/api/${path}`, {
+        headers: { Authorization: `Bearer ${await getToken()}` },
+      });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return response.blob();
+    },
+    [getToken],
+  );
+  const upload = useCallback(
+    async (path: string, file: File) => {
+      const response = await fetch(`/api/${path}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${await getToken()}` },
+        body: file,
+      });
+      if (!response.ok) throw new Error((await response.json()).detail ?? "Upload failed");
+    },
+    [getToken],
+  );
+  return { isLoaded, isSignedIn, call, blob, upload };
 }

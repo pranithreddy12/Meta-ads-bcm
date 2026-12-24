@@ -49,7 +49,6 @@ export default function Leads() {
   return (
     <main>
       <h1>Leads</h1>
-      <p><a href={`/t/${tenantId}`}>Dashboard</a></p>
       {message && <p role="status">{message}</p>}
       <div className="scroll">
         <table>

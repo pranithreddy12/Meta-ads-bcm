@@ -176,7 +176,6 @@ export default function Onboarding() {
   return (
     <main>
       <h1>Set up</h1>
-      <p><a href={`/t/${tenantId}`}>Dashboard</a> · <a href={`/t/${tenantId}/ads`}>Ads</a></p>
       {message && <p role="alert">{message}</p>}
       {state && (
         <ol>
@@ -204,7 +203,7 @@ export default function Onboarding() {
         </form>
       )}
 
-      {state?.next === "meta" && (
+      {state && (state.next === "meta" || state.steps.some((x) => x.key === "meta" && x.done)) && (
         <>
           <button
             onClick={() =>
@@ -214,7 +213,7 @@ export default function Onboarding() {
               })
             }
           >
-            Log in with Facebook
+            {state.next === "meta" ? "Log in with Facebook" : "Reconnect Facebook"}
           </button>
           {pages.length > 0 && (
             <form onSubmit={finish}>

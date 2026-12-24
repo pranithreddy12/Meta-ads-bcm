@@ -20,10 +20,27 @@ type Plan = {
     id: string;
     verdict: string;
     reasons: string[];
-    content: { primary_text: string; headline: string };
+    has_image: boolean;
+    content: { primary_text: string; headline: string; description: string };
   }[];
 };
 type Launch = { id: string; status: string; error: string | null };
+
+/** The picture that will run, so nobody launches what they have not seen. */
+function AdImage({ path, alt }: { path: string; alt: string }) {
+  const { blob } = useApi();
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let made = "";
+    blob(path)
+      .then((b) => setUrl((made = URL.createObjectURL(b))))
+      .catch(() => setFailed(true));
+    return () => URL.revokeObjectURL(made);
+  }, [path, blob]);
+  if (failed) return <p role="alert">The picture could not be loaded. Do not launch yet.</p>;
+  return url ? <img src={url} alt={alt} width={270} /> : <p>Loading picture…</p>;
+}
 
 export default function Ads() {
   const { tenantId } = useParams<{ tenantId: string }>();
@@ -68,17 +85,21 @@ export default function Ads() {
 
   function launch(planId: string, event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const budget = Math.round(Number(new FormData(event.currentTarget).get("budget")) * 100);
+    const form = new FormData(event.currentTarget);
+    const budget = Math.round(Number(form.get("budget")) * 100);
     if (!window.confirm(`Start these ads at ${budget / 100} a day, paid by you to Meta?`)) return;
     void run(() =>
-      call(`${base}/meta-ads/launches`, "POST", { plan_id: planId, daily_budget_minor: budget }),
+      call(`${base}/meta-ads/launches`, "POST", {
+        plan_id: planId,
+        daily_budget_minor: budget,
+        special_ad_category: form.get("category") || null,
+      }),
     );
   }
 
   return (
     <main>
       <h1>Ads</h1>
-      <p><a href={`/t/${tenantId}`}>Dashboard</a></p>
       {message && <p role="alert">{message}</p>}
 
       <h2>Claims</h2>
@@ -88,7 +109,12 @@ export default function Ads() {
           <li key={c.id}>
             {c.text} (proof: {c.proof}){" "}
             {c.approved_at ? (
-              "approved"
+              <>
+                approved{" "}
+                <button onClick={() => void run(() => call(`${base}/claims/${c.id}/revoke`, "POST"))}>
+                  Withdraw
+                </button>
+              </>
             ) : (
               <button onClick={() => void run(() => call(`${base}/claims/${c.id}/approve`, "POST"))}>
                 Approve
@@ -114,7 +140,14 @@ export default function Ads() {
           <ul>
             {p.creatives.map((ad) => (
               <li key={ad.id}>
+                {ad.has_image && (
+                  <AdImage
+                    path={`${base}/meta-ads/creatives/${ad.id}/image`}
+                    alt={ad.content.headline}
+                  />
+                )}
                 <strong>{ad.content.headline}</strong> {ad.content.primary_text}{" "}
+                <em>{ad.content.description}</em>{" "}
                 {ad.verdict === "pass" ? "" : `Not used: ${ad.reasons.join(", ")}`}
               </li>
             ))}
@@ -122,6 +155,14 @@ export default function Ads() {
           {p.status === "ready" && (
             <form onSubmit={(e) => launch(p.id, e)}>
               <label>Daily budget <input name="budget" type="number" min="1" step="0.01" required /></label>
+              <label>
+                Are these job ads?{" "}
+                <select name="category" defaultValue="">
+                  <option value="">Let the checks decide</option>
+                  <option value="NONE">No, not about jobs or hiring</option>
+                  <option value="EMPLOYMENT">Yes, about jobs or hiring</option>
+                </select>
+              </label>
               <button>Launch</button>
             </form>
           )}
