@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from celery import Celery
 
-from core import redact
+from core import ai, redact
 from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
@@ -16,6 +16,8 @@ from simulator.account import SimulatedAccount
 from simulator.leads import SimulatedLeads
 
 redact.install()
+if os.environ.get("AI_MODE") == "live":
+    ai.backend = ai.claude
 if os.environ.get("META_LIVE_READ") != "1":
     ingest.simulated_source = SimulatedLeads()
     sync.simulated_account = SimulatedAccount()

@@ -11,6 +11,9 @@ celerybeat-schedule*
 
 # web
 node_modules/
+briefs/*
+!briefs/example.yaml
+review*.html
 .next/
 next-env.d.ts
 *.tsbuildinfo

@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from core import ai, storage
 from core.db import Sessions, make_sessions
 from core.migrate import upgrade
 
@@ -85,3 +86,27 @@ async def tenants(sessions: dict[str, Sessions]) -> tuple[UUID, UUID]:
             for name in ("a", "b")
         ]
     return ids[0], ids[1]
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+
+    async def put(self, key: str, data: bytes, content_type: str) -> None:
+        self.files[key] = data
+
+    async def get(self, key: str) -> bytes:
+        return self.files[key]
+
+    async def delete_prefix(self, prefix: str) -> None:
+        for key in [k for k in self.files if k.startswith(prefix)]:
+            del self.files[key]
+
+
+@pytest.fixture(autouse=True)
+def files(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
+    """No test touches real storage or a real model."""
+    made = MemoryStore()
+    monkeypatch.setattr(storage, "override", made)
+    monkeypatch.setattr(ai, "backend", None)
+    return made

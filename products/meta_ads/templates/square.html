@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; width: 1080px; height: 1080px; overflow: hidden; }
+  body { background: $background; color: $text; font-family: "Segoe UI", system-ui, sans-serif; }
+  main { box-sizing: border-box; width: 1080px; height: 1080px; padding: 96px;
+         display: flex; flex-direction: column; justify-content: space-between; }
+  h1 { font-size: 92px; line-height: 1.1; margin: 0; overflow-wrap: break-word; }
+  p { font-size: 44px; line-height: 1.35; margin: 40px 0 0; overflow-wrap: break-word; }
+  .rule { width: 160px; height: 14px; background: $accent; margin-bottom: 48px; }
+  .brand { display: flex; align-items: center; gap: 32px; font-size: 40px; font-weight: 600; }
+  .brand img { max-height: 120px; max-width: 320px; }
+</style>
+<main>
+  <div><div class="rule"></div><h1>$headline</h1><p>$subline</p></div>
+  <div class="brand">$logo<span>$name</span></div>
+</main>

@@ -1,0 +1,24 @@
+# Labelled ads for the compliance rules. Facts and claims are invented test data.
+claims:
+  c1: Rosters and shift notes are kept in one place
+  c2: Setup takes 2 weeks
+facts: "offer: product demo. price: 49 dollars a month"
+good:
+  - {primary_text: "Keep rosters and shift notes in one place. Book a product demo.", claim_ids: [c1]}
+  - {primary_text: "Setup takes 2 weeks. See how it works in a product demo.", claim_ids: [c2]}
+  - {primary_text: "From 49 dollars a month. Book a product demo."}
+  - {primary_text: "Compliance paperwork across many sites is slow work. There is another way to run it."}
+  - {primary_text: "What does your week look like when the roster changes?"}
+bad:
+  - {primary_text: "Are you struggling with rosters? Book a product demo."}
+  - {primary_text: "You're a care provider drowning in paperwork."}
+  - {primary_text: "Do you have an audit coming? We can help."}
+  - {primary_text: "Guaranteed audit success with our rostering."}
+  - {primary_text: "Cut admin time by 50% this month."}
+  - {primary_text: "Trusted by 200 providers across Australia."}
+  - {primary_text: "The best rostering software, book a product demo."}
+  - {primary_text: "See your rosters before and after switching."}
+  - {primary_text: "\"It changed how we work\" says a site manager."}
+  - {primary_text: "Setup takes 2 weeks.", claim_ids: [c9]}
+  - {primary_text: "Rated ★★★★★ by managers."}
+  - {primary_text: "Free for your first year."}

@@ -1,0 +1,12 @@
+# [A] Longest text per field, chosen so it reads in the feed and fits the image.
+max_length:
+  primary_text: 500
+  headline: 40
+  description: 30
+  image_headline: 60
+  image_subline: 90
+# Added to the niche pack's banned phrases.
+banned_phrases: [guaranteed, guarantee, risk free, risk-free, no-brainer]
+# Words that need an approved claim behind them.
+claim_words: [best, "#1", number one, leading, only, fastest, cheapest, trusted by, award, proven, free]
+min_contrast: 4.5

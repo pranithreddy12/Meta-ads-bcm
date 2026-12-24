@@ -1,0 +1,17 @@
+# Copy to briefs/mine.yaml and fill in with things that are true. Every claim needs real proof.
+ads: 10
+facts:
+  niche_pack: care_software_au
+  offer: product demo
+  audience: FILL IN who buys this
+  locations: [AU]
+  tone: plain and direct
+  booking_link: FILL IN https link to your booking page
+  brand_kit:
+    name: FILL IN business name
+    background: "#0b2545"
+    text: "#ffffff"
+    accent: "#13a89e"
+claims:
+  - text: FILL IN one factual statement about the product
+    proof: FILL IN how you can show it is true

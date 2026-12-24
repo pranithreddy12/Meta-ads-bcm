@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 import os
@@ -8,13 +9,28 @@ from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+import anthropic
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
 from apps.api.auth import current_user
-from core import audit, crm, email, killswitch, mandates, redact, registry, tenancy
+from core import (
+    ai,
+    audit,
+    brain,
+    crm,
+    email,
+    killswitch,
+    mandates,
+    redact,
+    registry,
+    storage,
+    tenancy,
+    website,
+)
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
@@ -22,6 +38,8 @@ from products.meta_ads import dashboard, webhook
 from products.meta_ads.settings import Settings as AdsSettings
 
 redact.install()
+if os.environ.get("AI_MODE") == "live":
+    ai.backend = ai.claude
 app = FastAPI(title="Automation Platform")
 
 
@@ -110,6 +128,8 @@ class Deletion(BaseModel):
 async def delete_tenant(body: Deletion, m: Member = OWNER) -> None:
     if body.confirm_name != await m.ctx.session.scalar(text("SELECT name FROM tenants")):
         raise HTTPException(409, "name does not match")
+    # Files first: if this fails nothing else is deleted and the owner can retry.
+    await storage.store().delete_prefix(f"{m.ctx.tenant_id}/")
     await tenancy.delete_tenant(m.ctx.session, m.ctx.tenant_id)
 
 
@@ -312,6 +332,92 @@ async def ads_settings(body: AdsSettings, m: Member = OWNER) -> None:
         "meta_ads",
         after=body.model_dump(),
     )
+
+
+class Website(BaseModel):
+    url: str = Field(max_length=500)
+
+
+@app.post("/tenants/{tenant_id}/brain/read-website")
+async def read_website(
+    body: Website, m: Member = OWNER, sessions: Sessions = Depends(get_sessions)
+) -> dict[str, int]:
+    """Drafts only: the client confirms facts and approves claims before anything uses them."""
+    try:
+        return await brain.draft_from_website(sessions, m.ctx.tenant_id, body.url, m.user)
+    except website.Blocked as error:
+        raise HTTPException(422, str(error)) from error
+    except ai.OverBudget as error:
+        raise HTTPException(429, str(error)) from error
+    except (ai.AIError, httpx.HTTPError, anthropic.AnthropicError) as error:
+        raise HTTPException(502, "could not read that website") from error
+
+
+@app.put("/tenants/{tenant_id}/brand-assets/logo", status_code=204)
+async def put_logo(request: Request, m: Member = OWNER) -> None:
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > 1_000_000:
+            raise HTTPException(413, "a logo is at most 1 MB")
+    kind = storage.image_type(bytes(data))
+    if not kind:
+        raise HTTPException(415, "PNG or JPEG only")
+    sha = hashlib.sha256(data).hexdigest()
+    key = storage.tenant_key(m.ctx.tenant_id, "logo", sha)
+    await storage.store().put(key, bytes(data), kind)
+    await m.ctx.session.execute(
+        text(
+            "INSERT INTO brand_assets (tenant_id, kind, storage_key, sha256) "
+            "VALUES (:t, 'logo', :k, :s)"
+        ),
+        {"t": m.ctx.tenant_id, "k": key, "s": sha},
+    )
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "brand.logo_set", sha)
+
+
+class NewPlan(BaseModel):
+    ads: int = Field(5, ge=1, le=10)
+
+
+@app.post("/tenants/{tenant_id}/meta-ads/plans", status_code=202)
+async def request_ads(body: NewPlan, m: Member = OWNER) -> dict[str, UUID]:
+    installed = await m.ctx.session.scalar(
+        text("SELECT 1 FROM product_installs WHERE product_key = 'meta_ads'")
+    )
+    if not installed:
+        raise HTTPException(409, "meta_ads is not installed")
+    plan_id = await m.ctx.session.scalar(
+        text("INSERT INTO ad_plans (tenant_id, ads) VALUES (:t, :n) RETURNING id"),
+        {"t": m.ctx.tenant_id, "n": body.ads},
+    )
+    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "ads.requested", str(plan_id))
+    return {"id": plan_id}
+
+
+@app.get("/tenants/{tenant_id}/meta-ads/plans")
+async def ad_plans(m: Member = MEMBER) -> list[dict[str, Any]]:
+    plans = await rows(
+        m,
+        "SELECT id, status, error, content, created_at FROM ad_plans "
+        "ORDER BY created_at DESC LIMIT 20",
+    )
+    ads = await rows(
+        m,
+        "SELECT id, plan_id, content, verdict, reasons, image_key IS NOT NULL AS has_image "
+        "FROM creatives ORDER BY created_at",
+    )
+    return [{**p, "creatives": [a for a in ads if a["plan_id"] == p["id"]]} for p in plans]
+
+
+@app.get("/tenants/{tenant_id}/meta-ads/creatives/{creative_id}/image")
+async def creative_image(creative_id: UUID, m: Member = MEMBER) -> Response:
+    key = await m.ctx.session.scalar(
+        text("SELECT image_key FROM creatives WHERE id = :id"), {"id": creative_id}
+    )
+    if not key:
+        raise HTTPException(404, "not found")
+    return Response(await storage.store().get(key), media_type="image/png")
 
 
 # ---- public: Meta webhook and unsubscribe ----
