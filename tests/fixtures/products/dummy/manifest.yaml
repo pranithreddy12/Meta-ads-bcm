@@ -1,0 +1,4 @@
+key: dummy
+version: 1
+consumes: [lead.created]
+publishes: [dummy.done]
