@@ -1,6 +1,7 @@
 # Starting values [A]. Tune with real data.
 # Meta's developer docs (read 2026-12-24) say a day can spend 25% over the daily budget.
 # 1.75 stays until the weekly behaviour is confirmed.
+weekly_spend_multiple: 7  # Meta's Sunday to Saturday week [A, not on the developer page]
 daily_overspend: 1.75
 max_writes_per_day: 10
 max_consecutive_errors: 3

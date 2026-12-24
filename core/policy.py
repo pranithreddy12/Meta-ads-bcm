@@ -7,7 +7,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -30,6 +30,7 @@ class PolicyConfig(BaseModel):
     max_spend_data_age_minutes: int
     approval_ttl_minutes: int
     write_pace_seconds: float = 2
+    weekly_spend_multiple: float = 7
 
 
 def load_config(path: Path = Path("config/policy.yaml")) -> PolicyConfig:
@@ -94,6 +95,17 @@ def _mode_reasons(mode: Mode | None, digest: str, snapshot: Snapshot) -> list[st
     return []
 
 
+def _worst(start: date, days: int, config: PolicyConfig) -> float:
+    """The most a daily budget of 1 can spend over `days` from `start`: each day up to
+    daily_overspend, each of Meta's Sunday to Saturday weeks up to weekly_spend_multiple."""
+    total, run = 0.0, (5 - start.weekday()) % 7 + 1  # days up to and including Saturday
+    while days > 0:
+        n = min(run, days)
+        total += min(config.daily_overspend * n, config.weekly_spend_multiple)
+        days, run = days - n, 7
+    return total
+
+
 def _cap_reasons(
     action: ProposedAction, s: Snapshot, m: Mandate, config: PolicyConfig
 ) -> list[str]:
@@ -111,12 +123,13 @@ def _cap_reasons(
     reasons = []
     if total * f > m.daily_cap or s.spend.today > m.daily_cap:
         reasons.append("cap:daily")
-    for name, spent, cap, days_left, full in (
-        ("weekly", s.spend.week, m.weekly_cap, 7 - today.weekday(), 7),
-        ("monthly", s.spend.month, m.monthly_cap, (next_month - today).days, 31),
+    for name, spent, cap, days_left, full, first_weekdays in (
+        ("weekly", s.spend.week, m.weekly_cap, 7 - today.weekday(), 7, (0,)),  # a Monday
+        ("monthly", s.spend.month, m.monthly_cap, (next_month - today).days, 31, range(7)),
     ):
-        # Both the rest of this period and any later full one must fit.
-        if max(spent + total * (days_left - 1 + f), total * (full - 1 + f)) > cap:
+        # Both the rest of this period and any later full one must fit. 2024-01-01 is a Monday.
+        later = max(_worst(date(2024, 1, 1 + d), full, config) for d in first_weekdays)
+        if max(spent + total * _worst(today, days_left, config), total * later) > cap:
             reasons.append(f"cap:{name}")
     return reasons
 
