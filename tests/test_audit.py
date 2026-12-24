@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from apps.set_mode import set_mode
 from apps.watchdog.meta import LiveGuard
+from core import ai, crm, killswitch, niche, redact
 from core import alerts as alerts_module
-from core import crm, killswitch, niche, redact
 from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.registry import discover
@@ -830,3 +830,73 @@ async def test_the_daily_health_check_tells_the_operator(
     [message] = alerts
     assert "health" in message.subject.lower()
     assert "token_and_permissions" in message.body and "restriction" in message.body
+
+
+def reject(world: World, ad_id: str) -> None:  # noqa: F811
+    world.account.things[ad_id] = replace(
+        world.account.things[ad_id], effective_status="DISAPPROVED"
+    )
+
+
+@pytest.fixture
+def rewriter(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    asked: list[str] = []
+
+    async def ask(*args: Any) -> Any:
+        _, _, purpose, _, data, schema = args
+        asked.append(purpose)
+        return schema(**{k: data["ad"][k] for k in ("primary_text", "headline")},
+                      description="See how it works")
+
+    monkeypatch.setattr(ai, "ask", ask)
+    return asked
+
+
+async def live(world: World, mode: str = "autopilot") -> None:  # noqa: F811
+    await world.sign(mode=mode)
+    await world.launched()
+    await world.run()
+
+
+async def test_a_rejected_ad_gets_one_fix_and_then_the_operator(
+    world: World, alerts: list[Any], rewriter: list[str]  # noqa: F811
+) -> None:
+    await live(world)
+    first = world.made(Kind.AD)[0].id
+    reject(world, first)
+    await job(world, "rejections")
+    await job(world, "rejections")  # handled once
+    [fixed] = [a for a in world.made(Kind.AD)[2:]]
+    assert fixed.status is Status.ACTIVE and rewriter == ["ads.fix"] and alerts == []
+
+    reject(world, fixed.id)
+    await job(world, "rejections")
+    await job(world, "rejections")
+    assert len(world.made(Kind.AD)) == 3 and rewriter == ["ads.fix"]
+    assert len(alerts) == 1 and "rejected" in alerts[0].subject.lower()
+
+
+@pytest.mark.parametrize("why", ["shadow", "supervised", "kill_switch", "paused_by_hand"])
+async def test_a_fix_never_writes_when_it_should_not(
+    world: World, alerts: list[Any], rewriter: list[str], why: str  # noqa: F811
+) -> None:
+    await live(world, "supervised" if why == "supervised" else "autopilot")
+    if why == "shadow":
+        await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "shadow")
+    elif why == "supervised":
+        pass  # a person approved the old words, not the new ones
+    elif why == "kill_switch":
+        await world.sql(
+            "INSERT INTO kill_switches (tenant_id, scope, by_operator, active, reason, set_by) "
+            "VALUES (:t, 'tenant', false, true, 'r', 'a')"
+        )
+    else:
+        [campaign] = world.made(Kind.CAMPAIGN)
+        await world.meta.set_status(campaign.id, Status.PAUSED)
+    writes = world.meta.writes
+    reject(world, world.made(Kind.AD)[0].id)
+    await job(world, "rejections")
+    assert world.meta.writes == writes
+    assert len(alerts) == (0 if why == "paused_by_hand" else 1)
+    reason = {"shadow": "mode:shadow", "supervised": "mode:approval_required"}.get(why, why)
+    assert why == "paused_by_hand" or reason in alerts[0].body

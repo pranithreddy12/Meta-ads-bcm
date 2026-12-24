@@ -386,18 +386,18 @@ class Run:
                 {"s": json.dumps(obj["spec"]), "id": obj["id"]},
             )
 
-    async def verify(self) -> None:
-        for obj in self.objects:
+    async def verify(self, only: list[dict[str, Any]] | None = None) -> None:
+        for obj in self.objects if only is None else only:
             kind = Kind(obj["kind"])
             read = await self.client.get(kind, obj["meta_id"])
             wrong = self.client.differences(kind, obj["name"], self.spec(obj), read)
             if wrong:
                 raise Mismatch(f"{kind} {read.id} differs from the plan in: {', '.join(wrong)}")
 
-    async def activate(self) -> None:
+    async def activate(self, only: list[dict[str, Any]] | None = None) -> None:
         # Ads, then the ad set, then the campaign: nothing delivers until the last step.
         for obj in sorted(
-            (o for o in self.objects if o["kind"] in DELIVERS),
+            (o for o in (self.objects if only is None else only) if o["kind"] in DELIVERS),
             key=lambda o: (Kind.AD, Kind.AD_SET, Kind.CAMPAIGN).index(Kind(o["kind"])),
         ):
             kind = Kind(obj["kind"])

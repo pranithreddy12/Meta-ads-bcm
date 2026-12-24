@@ -12,6 +12,7 @@ from products.meta_ads import (
     optimiser,
     preflight,
     reconcile,
+    rejected,
     sync,
 )
 from products.meta_ads.settings import Settings
@@ -34,6 +35,7 @@ class MetaAds:
             JobSpec("launch", timedelta(seconds=15), launch.run),
             JobSpec("reconcile", timedelta(minutes=15), reconcile.reconcile),
             JobSpec("health", timedelta(days=1), preflight.health),
+            JobSpec("rejections", timedelta(minutes=15), rejected.run),
         ]
 
     def consumers(self) -> Mapping[str, EventHandler]:
