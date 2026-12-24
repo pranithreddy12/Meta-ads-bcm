@@ -22,6 +22,7 @@ from apps.connect_meta import connect
 from apps.set_mode import set_mode
 from core import policy, tenancy, vault
 from core.db import Sessions
+from core.niche import load_packs
 from core.registry import discover, install
 from products.meta_ads import changes, launch, optimiser, sync
 from products.meta_ads.meta.account import Insight
@@ -55,8 +56,10 @@ class Client:
         ids = {"page_id": str(100 + n), "ad_account_id": f"act_{n + 1}",
                "consent_key": "ok", "consent_text": "You may email me."}
         await connect(sessions["admin"], w.tenant, ids, vault.Secret("sim"))
+        await load_packs(sessions["admin"])
         for key, value in (("privacy_url", "https://x.example/p"),
-                           ("booking_link", "https://x.example/b")):
+                           ("booking_link", "https://x.example/b"),
+                       ("niche_pack", "care_software_au")):
             await w.sql(
                 "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, "
                 "confirmed_at) VALUES (:t, :k, CAST(:v AS jsonb), 'client', 'a', now())",

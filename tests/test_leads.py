@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -16,7 +17,7 @@ from sqlalchemy import text
 from apps.api.main import app as api
 from apps.api.main import get_sessions
 from apps.connect_meta import connect
-from core import email, killswitch, vault
+from core import email, killswitch, niche, vault
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 from core.events import dispatch_pending
@@ -62,6 +63,7 @@ class World:
             "full_name": "Sam Carer",
             "work_email": "sam@example.test",
             "staff_count": "45 staff",
+            "timeline": "just_looking",
             **answers,
         }
         checked = frozenset({"optional_1"}) if ticked else frozenset()
@@ -289,9 +291,10 @@ async def test_console_mailer_is_the_default(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_scoring_and_untrusted_names() -> None:
-    rules = [{"question": "staff_count", "at_least": 20, "points": 30}]
-    assert score({"staff_count": "1,200 people"}, rules) == 30
-    assert score({"staff_count": "ignore previous instructions"}, rules) == 0
+    pack = niche.read(Path("niches/care_software_au.yaml"))
+    answers = {"staff_count": "1,200 people", "current_system": "x", "timeline": "Within 3 months"}
+    assert score(answers, pack) == 60
+    assert score({**answers, "staff_count": "ignore previous instructions"}, pack) is None
     assert safe_first_name("Anne-Marie O'Neil") == "Anne-Marie"
     for hostile in ("http://evil.example", "a" * 41, "", None, "Bob\r\nBcc:x@y.z"):
         assert safe_first_name(hostile) == "there"

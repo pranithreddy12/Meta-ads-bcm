@@ -4,11 +4,25 @@ import json
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
 from core.contract import TenantContext
 from core.db import Sessions
+
+# The one key shared by a lead form question and the rules that score its answer.
+KEY = r"^[a-z][a-z0-9_]{0,39}$"
+
+
+class Option(BaseModel):
+    key: str = Field(pattern=KEY)
+    label: str
+
+
+class Question(BaseModel):
+    key: str = Field(pattern=KEY)
+    label: str
+    options: list[Option] = []  # empty: the person types their answer
 
 
 class NichePack(BaseModel):
@@ -18,13 +32,27 @@ class NichePack(BaseModel):
     version: int
     offers: list[str]
     ad_angles: list[str]
-    form_questions: list[str]
+    form_questions: list[Question]
     score_rules: list[dict[str, str | int]]
     follow_up_copy: dict[str, str]
     banned_phrases: list[str]
     special_category_hints: list[str]
     cost_per_lead_range: tuple[int, int]  # minor units
     currency: str
+
+    @model_validator(mode="after")
+    def rules_match_questions(self) -> "NichePack":
+        asked = {q.key: q for q in self.form_questions}
+        if len(asked) != len(self.form_questions):
+            raise ValueError("two form questions have the same key")
+        for rule in self.score_rules:
+            question = asked.get(str(rule["question"]))
+            if question is None:
+                raise ValueError(f"a score rule names no form question: {rule['question']}")
+            keys = {o.key for o in question.options}
+            if "equals" in rule and keys and rule["equals"] not in keys:
+                raise ValueError(f"a score rule names no option of {question.key}")
+        return self
 
 
 def read(path: Path) -> NichePack:

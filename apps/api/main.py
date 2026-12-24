@@ -295,7 +295,8 @@ async def install_product(
 async def leads(m: Member = MEMBER) -> list[dict[str, Any]]:
     return await rows(
         m,
-        "SELECT l.id, l.created_at, l.score, c.name, c.email, c.phone FROM leads l "
+        "SELECT l.id, l.created_at, l.score, l.score IS NULL AS needs_review, "
+        "c.name, c.email, c.phone FROM leads l "
         "JOIN contacts c ON c.id = l.contact_id ORDER BY l.created_at DESC LIMIT 200",
     )
 

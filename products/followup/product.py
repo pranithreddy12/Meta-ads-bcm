@@ -49,7 +49,7 @@ async def on_lead(ctx: TenantContext, event: Event) -> None:
     if pack:
         await ctx.session.execute(
             text("UPDATE leads SET score = :s WHERE id = :id"),
-            {"s": score(lead["answers"], pack.score_rules), "id": lead["id"]},
+            {"s": score(lead["answers"], pack), "id": lead["id"]},
         )
     if not (pack and lead["email"] and all(k in known for k in NEEDED)):
         return

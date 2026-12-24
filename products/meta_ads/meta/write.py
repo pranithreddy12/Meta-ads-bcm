@@ -9,7 +9,6 @@ import asyncio
 import base64
 import json
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -73,10 +72,11 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
     j = json.dumps
     if kind is Kind.LEAD_FORM:
         questions = [{"type": "FULL_NAME", "key": "full_name"}, {"type": "EMAIL", "key": "email"}]
-        for n, q in enumerate(spec["questions"], 1):
-            # The key is what comes back with each lead, so it says what was asked.
-            key = f"q{n}_{re.sub(r'[^a-z0-9]+', '_', q.lower())[:40]}"
-            questions.append({"type": "CUSTOM", "key": key, "label": q})
+        for q in spec["questions"]:
+            custom = {"type": "CUSTOM", "key": q["key"], "label": q["label"]}
+            if q.get("options"):
+                custom["options"] = [{"key": o["key"], "value": o["label"]} for o in q["options"]]
+            questions.append(custom)
         return {
             "name": name,
             "questions": j(questions),

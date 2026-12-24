@@ -17,6 +17,7 @@ from apps.set_mode import set_mode
 from core import killswitch, mandates, policy, vault
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
+from core.niche import load_packs
 from core.registry import discover, install
 from products.meta_ads import ingest, launch, reconcile, sync
 from products.meta_ads.meta.client import (
@@ -137,8 +138,10 @@ async def world(
     ids = {"page_id": "77", "ad_account_id": "act_1", "consent_key": "ok",
            "consent_text": "You may email me."}
     await connect(sessions["admin"], a, ids, vault.Secret("sim"))
+    await load_packs(sessions["admin"])
     for key, value in (("privacy_url", "https://x.example/p"),
-                       ("booking_link", "https://x.example/b")):
+                       ("booking_link", "https://x.example/b"),
+                       ("niche_pack", "care_software_au")):
         await made.sql(
             "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, confirmed_at)"
             " VALUES (:t, :k, CAST(:v AS jsonb), 'client', 'a', now())",
@@ -457,7 +460,8 @@ async def test_live_client_errors(status: int, body: Any, expected: type[Excepti
 async def test_live_lead_form_asks_for_consent_without_requiring_it() -> None:
     from products.meta_ads.meta.write import payload
 
-    spec = {"questions": ["Staff?"], "privacy_url": "https://x/p", "follow_up_url": "https://x/b",
+    spec = {"questions": [{"key": "staff_count", "label": "Staff?"}],
+            "privacy_url": "https://x/p", "follow_up_url": "https://x/b",
             "consent_key": "ok", "consent_text": "You may email me."}
     [box] = json.loads(payload(Kind.LEAD_FORM, "n", spec, "77")["custom_disclaimer"])["checkboxes"]
     assert box["key"] == "ok" and not box["is_required"] and not box["is_checked_by_default"]

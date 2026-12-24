@@ -1,24 +1,29 @@
 """One section per issue of the 2026-12-24 audit. Each test failed before its fix."""
 
 import io
+import json
 import logging
 from collections.abc import Callable
 from datetime import date
+from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from apps.watchdog.meta import LiveGuard
-from core import redact
+from core import crm, niche, redact
+from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.vault import Secret
+from products.followup import product as followup
 from products.meta_ads.meta.account import LiveAccount
-from products.meta_ads.meta.client import Status
+from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
-from products.meta_ads.meta.write import LiveMeta
+from products.meta_ads.meta.write import LiveMeta, payload
 from tests.conftest import Database
 
 FAKE = "EAAfaketokenfaketokenfaketoken0123456789"
@@ -131,3 +136,68 @@ async def test_existing_rows_can_be_cleaned(
     assert await scrub(sessions["admin"]) == {"audit_log.target": 1}
     async with sessions["admin"]() as session:
         assert FAKE not in await session.scalar(text("SELECT target FROM audit_log"))
+
+
+# --- 2: forms and score rules share keys ---------------------------------------------------
+
+
+async def scored(sessions: dict[str, Sessions], tenant: UUID, answers: dict[str, str]) -> Any:
+    """The real path: a lead arrives, the follow-up consumer scores it."""
+    await niche.load_packs(sessions["admin"])
+    async with sessions["admin"]() as session, session.begin():
+        await session.execute(
+            text(
+                "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_at) VALUES "
+                "(:t, 'niche_pack', '\"care_software_au\"', 'client', now()) "
+                "ON CONFLICT (tenant_id, key) DO NOTHING"
+            ),
+            {"t": tenant},
+        )
+    async with tenant_session(sessions["app"], tenant) as session:
+        ctx = TenantContext(tenant, session)
+        lead_id = await crm.add_lead(
+            ctx, crm.NewLead(uuid4().hex, "meta", "Ann", None, None, answers, None)
+        )
+        await followup.on_lead(
+            ctx, Event(uuid4(), tenant, "lead.created", {"lead_id": str(lead_id)})
+        )
+        return await session.scalar(text("SELECT score FROM leads WHERE id = :i"), {"i": lead_id})
+
+
+def form_keys() -> list[str]:
+    """The question keys a launched lead form sends to Meta."""
+    pack = niche.read(Path("niches/care_software_au.yaml")).model_dump()
+    spec = {
+        "questions": pack["form_questions"][:3], "privacy_url": "https://x/p",
+        "follow_up_url": "https://x/b", "consent_key": "k", "consent_text": "t",
+    }
+    sent = json.loads(payload(Kind.LEAD_FORM, "n", spec, "1")["questions"])
+    return [q["key"] for q in sent if q["type"] == "CUSTOM"]
+
+
+async def test_a_perfect_answer_to_the_launched_form_scores(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    keys = form_keys()
+    answers = {keys[0]: "200", keys[1]: "Excel", keys[2]: "within_3_months"}
+    assert await scored(sessions, tenants[0], answers) == 60
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"staff_count": None}, {"something_else": "x"}, {"timeline": "no idea"}],
+    ids=["missing", "unknown-key", "unknown-option"],
+)
+async def test_an_unreadable_answer_needs_review_not_zero(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID], change: dict[str, str | None]
+) -> None:
+    given = {"staff_count": "200", "current_system": "Excel", "timeline": "within_3_months"}
+    answers = {k: v for k, v in {**given, **change}.items() if v is not None}
+    assert await scored(sessions, tenants[0], answers) is None
+
+
+def test_a_score_rule_must_name_a_form_question() -> None:
+    data = niche.read(Path("niches/care_software_au.yaml")).model_dump()
+    data["score_rules"] = [{"question": "nothing_asks_this", "equals": "x", "points": 1}]
+    with pytest.raises(ValueError, match="nothing_asks_this"):
+        niche.NichePack.model_validate(data)

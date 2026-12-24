@@ -1,12 +1,19 @@
 # Draft starting values [A]. Confirm with the pilot client before use.
 key: care_software_au
-version: 1
+version: 2
 offers: [product demo, workflow review call]
 ad_angles: [pain, result, proof, comparison, question]
 form_questions:
-  - How many staff does your organisation have?
-  - What do you use for rostering and compliance today?
-  - When are you looking to change?
+  - key: staff_count
+    label: How many staff does your organisation have?
+  - key: current_system
+    label: What do you use for rostering and compliance today?
+  - key: timeline
+    label: When are you looking to change?
+    options:
+      - {key: within_3_months, label: Within 3 months}
+      - {key: within_12_months, label: Within 12 months}
+      - {key: just_looking, label: Just looking}
 score_rules:
   - {question: staff_count, at_least: 20, points: 30}
   - {question: timeline, equals: within_3_months, points: 30}

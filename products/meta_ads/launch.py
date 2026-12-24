@@ -96,6 +96,10 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
     if not all(link.startswith("https://") for link in links):
         raise ValueError("confirm https privacy_url and booking_link facts first")
 
+    pack = await niche.latest(ctx, str(facts.get("niche_pack", "")))
+    if pack is None:
+        raise ValueError("choose a niche pack first: its questions make the lead form")
+
     launch_id = uuid4()
     short = f"{str(ctx.tenant_id)[:8]}_{str(plan_id)[:8]}_{mandate.version}"
 
@@ -107,7 +111,7 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
             Kind.LEAD_FORM,
             named(Kind.LEAD_FORM),
             {
-                "questions": plan["form_questions"][:3],
+                "questions": [q.model_dump() for q in pack.form_questions[:3]],
                 "privacy_url": facts["privacy_url"],
                 "follow_up_url": facts["booking_link"],
                 "consent_key": conn.ids["consent_key"],
