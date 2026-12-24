@@ -2,13 +2,21 @@
 
 import { SignInButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useApi } from "./useApi";
 
 export default function Home() {
   const { isLoaded, isSignedIn, call } = useApi();
   const router = useRouter();
   const [message, setMessage] = useState("");
+  const [mine, setMine] = useState<{ id: string; name: string }[]>([]);
+
+  useEffect(() => {
+    if (!isSignedIn) return;
+    call<{ id: string; name: string }[]>("tenants")
+      .then(setMine)
+      .catch((e: Error) => setMessage(e.message));
+  }, [isSignedIn, call]);
 
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
@@ -33,8 +41,15 @@ export default function Home() {
 
   return (
     <main>
-      <h1>Set up your business</h1>
-      <p>Already set up? Use the link to your dashboard.</p>
+      {mine.length > 0 && (
+        <>
+          <h1>Your businesses</h1>
+          <ul>
+            {mine.map((t) => <li key={t.id}><a href={`/t/${t.id}`}>{t.name}</a></li>)}
+          </ul>
+        </>
+      )}
+      <h2>Set up a business</h2>
       {message && <p role="alert">{message}</p>}
       <form onSubmit={create}>
         <label>Business name <input name="name" required maxLength={200} /></label>

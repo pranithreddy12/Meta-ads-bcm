@@ -1,4 +1,5 @@
-"""Gaps found in the audit: billing after a cancellation. Forward only."""
+"""Gaps found in the audit: billing after a cancellation, and listing a person's
+businesses. Forward only."""
 
 from alembic import op
 
@@ -10,3 +11,6 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("ALTER TABLE subscriptions ADD COLUMN months_before int NOT NULL DEFAULT 0")
+    # "Which businesses are mine" spans tenants, which the app role cannot.
+    op.execute("GRANT SELECT (tenant_id, clerk_user_id) ON memberships TO platform_console")
+    op.execute("CREATE POLICY console ON memberships FOR SELECT TO platform_console USING (true)")

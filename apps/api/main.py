@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from apps.api import onboarding, operator
 from apps.api.auth import current_user
-from apps.api.deps import MEMBER, OWNER, Member, get_sessions, rows
+from apps.api.deps import MEMBER, OWNER, Member, get_console, get_sessions, rows
 from apps.watchdog import pause
 from core import (
     ai,
@@ -86,6 +86,19 @@ class NewTenant(BaseModel):
         if value not in available_timezones():
             raise ValueError("unknown timezone")
         return value
+
+
+@app.get("/tenants")
+async def my_tenants(
+    user: str = Depends(current_user), console: Sessions = Depends(get_console)
+) -> list[dict[str, Any]]:
+    """The signed-in person's businesses, and nothing about anyone else's."""
+    query = text(
+        "SELECT t.id, t.name FROM tenants t JOIN memberships m ON m.tenant_id = t.id "
+        "WHERE m.clerk_user_id = :u ORDER BY t.name"
+    )
+    async with console() as session:
+        return [dict(r._mapping) for r in await session.execute(query, {"u": user})]
 
 
 @app.post("/tenants", status_code=201)

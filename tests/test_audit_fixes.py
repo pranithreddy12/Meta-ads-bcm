@@ -5,10 +5,15 @@
 from datetime import date
 from uuid import UUID
 
+import pytest
+from httpx import AsyncClient
 from sqlalchemy import text
 
+from apps.api import deps
+from apps.api.main import app
 from core import billing
 from core.db import Sessions
+from tests.test_api import auth, client, make_tenant
 
 
 async def invoices(sessions: dict[str, Sessions]) -> list[tuple[str, date]]:
@@ -53,3 +58,21 @@ async def test_a_month_that_started_on_the_31st_is_billed_on_time(
     await billing.set_plan(console, tenant, "growth", "op", date(2027, 1, 31))
     await billing.invoice_due(console, date(2027, 2, 28))
     assert [item for item, _ in await invoices(sessions)] == ["month 1", "month 2"]
+
+
+@pytest.fixture
+def console_api(sessions: dict[str, Sessions], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPERATOR_USER_IDS", "op")
+    app.dependency_overrides[deps.get_console] = lambda: sessions["console"]
+
+
+async def test_a_returning_client_finds_their_own_businesses(
+    client: AsyncClient, console_api: None
+) -> None:
+    mine = await make_tenant(client, "alice", "Mine")
+    await make_tenant(client, "bob", "Theirs")
+    reply = await client.get("/tenants", headers=auth("alice"))
+    assert reply.status_code == 200, reply.text
+    assert [(t["id"], t["name"]) for t in reply.json()] == [(mine, "Mine")]
+    assert (await client.get("/tenants", headers=auth("carol"))).json() == []
+    assert (await client.get("/tenants")).status_code == 401
