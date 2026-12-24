@@ -224,6 +224,7 @@ async def test_the_app_can_look_up_a_page_route_but_never_change_one(
         # The console adds a route for a client, after their login listed the Page.
         assert sorted(tuple(r) for r in held) == [
             ("platform_app", "SELECT"),
+            ("platform_console", "DELETE"),
             ("platform_console", "INSERT"),
             ("platform_console", "SELECT"),
         ]

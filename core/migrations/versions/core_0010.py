@@ -14,3 +14,5 @@ def upgrade() -> None:
     # "Which businesses are mine" spans tenants, which the app role cannot.
     op.execute("GRANT SELECT (tenant_id, clerk_user_id) ON memberships TO platform_console")
     op.execute("CREATE POLICY console ON memberships FOR SELECT TO platform_console USING (true)")
+    # A client who reconnects lets go of the old Page and ad account.
+    op.execute("GRANT DELETE ON webhook_routes TO platform_console")

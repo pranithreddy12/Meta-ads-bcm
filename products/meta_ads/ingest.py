@@ -145,3 +145,15 @@ async def backfill(app: Sessions, tenant_id: UUID) -> None:
     for form_id in await source.list_forms(conn.token, conn.ids["page_id"]):
         for lead_id in await source.list_lead_ids(conn.token, form_id, since):
             await ingest(app, tenant_id, lead_id)
+
+
+async def forget_pending_logins(app: Sessions, tenant_id: UUID) -> None:
+    """A Facebook login the client never finished leaves a token. Drop it after an hour."""
+    async with tenant_session(app, tenant_id) as session:
+        await session.execute(
+            text(
+                "DELETE FROM connections WHERE provider = 'meta_pending' "
+                "AND created_at < now() - interval '1 hour'"
+            )
+        )
+

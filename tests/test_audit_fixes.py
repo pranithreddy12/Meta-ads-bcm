@@ -4,6 +4,7 @@
 
 from datetime import date
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
@@ -15,8 +16,10 @@ from apps.api.main import app
 from apps.watchdog import pause
 from core import billing
 from core.db import Sessions
+from core.registry import discover
 from tests.test_api import auth, client, make_tenant  # noqa: F401 - fixture
 from tests.test_launch import World, world  # noqa: F401 - fixture
+from tests.test_onboarding import Fake, connect, fake, unique_page  # noqa: F401 - fixture
 
 
 async def invoices(sessions: dict[str, Sessions]) -> list[tuple[str, date]]:
@@ -117,3 +120,67 @@ async def test_deleting_never_leaves_our_ads_running_unwatched(
     assert await delete(client, path, "alice", confirm_name=name) == 409
     monkeypatch.setattr(pause, "simulated", world.account)
     assert await delete(client, path, "alice", confirm_name=name) == 204
+
+
+async def business(client: AsyncClient, user: str) -> str:
+    base = f"/tenants/{await make_tenant(client, user, user)}"
+    for path, body in (("products/meta_ads", None), ("legal-name", {"legal_name": "A Pty Ltd"})):
+        method = "PUT" if body else "POST"
+        reply = await client.request(method, f"{base}/{path}", json=body, headers=auth(user))
+        assert reply.status_code == 204, reply.text
+    return base
+
+
+async def routes_of(sessions: dict[str, Sessions]) -> list[tuple[str, str]]:
+    async with sessions["admin"]() as session:
+        found = await session.execute(
+            text("SELECT provider, external_id FROM webhook_routes ORDER BY 1, 2")
+        )
+        return [tuple(r) for r in found]
+
+
+async def test_two_businesses_cannot_run_the_same_ad_account(
+    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions]
+) -> None:
+    first = await business(client, "amy")
+    assert (await connect(client, first, "amy", unique_page(fake))).status_code == 200
+    second = await business(client, "ben")
+    refused = await connect(client, second, "ben", unique_page(fake))
+    assert refused.status_code == 409 and "ad account" in refused.json()["detail"]
+
+
+async def test_reconnecting_with_another_page_lets_go_of_the_old_one(
+    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions]
+) -> None:
+    base = await business(client, "amy")
+    assert (await connect(client, base, "amy", unique_page(fake))).status_code == 200
+    page = unique_page(fake)
+    assert (await connect(client, base, "amy", page)).status_code == 200
+    assert await routes_of(sessions) == [("meta", page), ("meta_ad_account", "act_1")]
+
+
+async def test_an_abandoned_facebook_login_is_forgotten(
+    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions]
+) -> None:
+    base = await business(client, "amy")
+    tenant = UUID(base.rsplit("/", 1)[1])
+    url = (await client.get(f"{base}/connect/meta", headers=auth("amy"))).json()["url"]
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    unique_page(fake)
+    await client.post(
+        f"{base}/connect/meta", json={"code": "c", "state": state}, headers=auth("amy")
+    )
+    job = next(j for j in discover()["meta_ads"].jobs() if j.name == "pending_logins")
+
+    async def held() -> int:
+        async with sessions["admin"]() as session:
+            query = text("SELECT count(*) FROM connections WHERE provider = 'meta_pending'")
+            return int(await session.scalar(query) or 0)
+
+    await job.run(sessions["app"], tenant)
+    assert await held() == 1  # still choosing
+    async with sessions["admin"]() as session, session.begin():
+        old = "UPDATE connections SET created_at = now() - interval '2 hours'"
+        await session.execute(text(old))
+    await job.run(sessions["app"], tenant)
+    assert await held() == 0

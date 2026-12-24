@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from apps.api.deps import MEMBER, OWNER, Member, get_console, get_sessions, rows
-from apps.connect_meta import route, save
+from apps.connect_meta import release_others, route, save
 from apps.set_mode import set_mode
 from core import billing, brain, policy, vault
 from core.db import Sessions
@@ -100,6 +100,10 @@ async def connected(body: Code, m: Member = OWNER) -> dict[str, Any]:
         pages = await _login().pages(token)
     except (httpx.HTTPError, KeyError) as error:
         raise HTTPException(409, "Facebook did not complete the login; try again") from error
+    # A fresh row, so its age is this login's.
+    await m.ctx.session.execute(
+        text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING}
+    )
     await vault.store(m.ctx, vault.LocalKeys.from_env(), PENDING, token)
     return {"pages": pages}
 
@@ -137,6 +141,9 @@ async def finish(
         raise HTTPException(409, "your Facebook login cannot read that ad account") from error
     try:
         await route(console, m.ctx.tenant_id, body.page_id)
+        await route(
+            console, m.ctx.tenant_id, body.ad_account_id, "meta_ad_account", "ad account"
+        )
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     ids = {
@@ -147,6 +154,7 @@ async def finish(
         or f"{legal} may contact me by email about my enquiry.",
         **({"dataset_id": body.dataset_id} if body.dataset_id else {}),
     }
+    await release_others(console, m.ctx.tenant_id, [body.page_id, body.ad_account_id])
     await save(m.ctx, ids, token, m.user)
     await m.ctx.session.execute(
         text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING}

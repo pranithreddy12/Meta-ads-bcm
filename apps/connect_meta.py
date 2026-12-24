@@ -20,22 +20,40 @@ from core.db import Sessions, make_sessions, tenant_session
 PROVIDER = "meta_business"
 
 
-async def route(sessions: Sessions, tenant_id: UUID, page_id: str) -> None:
-    """A Page already routed to another tenant is an error, not a silent takeover."""
+async def route(
+    sessions: Sessions, tenant_id: UUID, external_id: str, provider: str = "meta",
+    what: str = "Page",
+) -> None:
+    """A Page or ad account already held by another tenant is an error, not a silent takeover."""
     async with tenant_session(sessions, tenant_id) as session:
-        query = text("SELECT tenant_id FROM webhook_routes WHERE external_id = :page")
-        owner = await session.scalar(query, {"page": page_id})
+        query = text(
+            "SELECT tenant_id FROM webhook_routes WHERE provider = :p AND external_id = :e"
+        )
+        values = {"t": tenant_id, "p": provider, "e": external_id}
+        owner = await session.scalar(query, values)
         if owner is None:
             await session.execute(
                 text(
                     "INSERT INTO webhook_routes (tenant_id, provider, external_id) "
-                    "VALUES (:t, 'meta', :page) ON CONFLICT DO NOTHING"
+                    "VALUES (:t, :p, :e) ON CONFLICT DO NOTHING"
                 ),
-                {"t": tenant_id, "page": page_id},
+                values,
             )
-            owner = await session.scalar(query, {"page": page_id})
+            owner = await session.scalar(query, values)
         if owner != tenant_id:
-            raise ValueError("that Page is connected to another tenant")
+            raise ValueError(f"that {what} is connected to another tenant")
+
+
+async def release_others(sessions: Sessions, tenant_id: UUID, held: list[str]) -> None:
+    """Let go of the Pages and accounts this tenant no longer uses."""
+    async with tenant_session(sessions, tenant_id) as session:
+        await session.execute(
+            text(
+                "DELETE FROM webhook_routes WHERE tenant_id = :t "
+                "AND provider IN ('meta', 'meta_ad_account') AND external_id <> ALL(:held)"
+            ),
+            {"t": tenant_id, "held": held},
+        )
 
 
 async def save(
