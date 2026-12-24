@@ -4,6 +4,9 @@ A change waits for the owner's click (supervised) or is queued at once (autopilo
 policy engine is asked again just before the write. A budget that no longer is what the decision
 saw was changed by hand, and is left alone. Both writes set a final value, so trying again after a
 timeout cannot apply one twice.
+
+A pause or a budget cut is urgent. It goes before anything else, no raise runs while one waits to
+be retried, an approved one never expires, and whatever stops one, the operator is told.
 """
 
 import asyncio
@@ -18,7 +21,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import text
 
-from core import audit, policy
+from core import alerts, audit, policy
 from core.contract import ActionKind, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import ingest, launch, optimiser, sync
@@ -32,6 +35,17 @@ from products.meta_ads.meta.client import (
 )
 
 log = logging.getLogger(__name__)
+
+
+# The same rule as urgent(), for queries.
+URGENT = (
+    "(action->>'name' = 'pause' "
+    "OR coalesce((action->>'daily_budget_minor')::bigint < before, false))"
+)
+
+
+def urgent(name: str, budget: int | None, before: int | None) -> bool:
+    return name == "pause" or (budget is not None and before is not None and budget < before)
 
 
 def action_from(data: Mapping[str, Any]) -> ProposedAction:
@@ -49,14 +63,32 @@ async def queue(
     mode: str,
     expires: datetime,
 ) -> None:
-    """One open change per target: a newer decision replaces an older one."""
-    await ctx.session.execute(
-        text(
-            "UPDATE changes SET status = 'expired' "
-            "WHERE status IN ('pending', 'approved') AND action->>'target' = :target"
-        ),
-        {"target": action.target},
-    )
+    """One open change per target: a newer decision replaces an older one, on the record. A
+    raise never replaces an open pause or cut."""
+    open_now = (
+        await ctx.session.execute(
+            text(
+                f"SELECT id, summary, {URGENT} AS urgent FROM changes "
+                "WHERE status IN ('pending', 'approved') AND action->>'target' = :target"
+            ),
+            {"target": action.target},
+        )
+    ).all()
+    if not urgent(action.name, action.daily_budget_minor, before):
+        if any(c.urgent for c in open_now):
+            return
+    for old in open_now:
+        await ctx.session.execute(
+            text(
+                "UPDATE changes SET status = 'expired', error = 'replaced by a newer decision' "
+                "WHERE id = :id"
+            ),
+            {"id": old.id},
+        )
+        await audit.record(
+            ctx.session, ctx.tenant_id, "optimiser", "optimiser.replaced", action.target,
+            after={"reasons": f"Replaced by a newer decision: {old.summary}"},
+        )
     auto = mode == "autopilot"
     await ctx.session.execute(
         text(
@@ -210,22 +242,71 @@ async def _finish(
             change["action"]["target"],
             after={"reasons": reasons},
         )
+    action = change["action"]
+    if status in ("blocked", "failed") and urgent(
+        action["name"], action["daily_budget_minor"], change["before"]
+    ):
+        await alerts.operator(
+            "A pause or budget cut was not done",
+            f"Tenant {tenant_id}, {action['target']}: {why}. {summary}",
+        )
+
+
+async def _overdue(app: Sessions, tenant_id: UUID, now: datetime) -> None:
+    """Drop what waited too long, except approved pauses and cuts: those are still done. Nothing
+    urgent passes its time without a word to the operator."""
+    told: list[tuple[str, str]] = []  # subject, detail
+    async with tenant_session(app, tenant_id) as session:
+        late = await session.execute(
+            text(
+                f"SELECT id, status, summary, action->>'target' AS target, {URGENT} AS urgent "
+                "FROM changes WHERE status IN ('pending', 'approved') AND expires_at <= :now"
+            ),
+            {"now": now},
+        )
+        for row in late.all():
+            keep = row.urgent and row.status == "approved"
+            step = "overdue" if keep else "expired"
+            if keep and await session.scalar(
+                text("SELECT 1 FROM audit_log WHERE action = 'optimiser.overdue' AND target = :i"),
+                {"i": str(row.id)},
+            ):
+                continue
+            if not keep:
+                await session.execute(
+                    text(
+                        "UPDATE changes SET status = 'expired', error = 'nobody answered in time' "
+                        "WHERE id = :id"
+                    ),
+                    {"id": row.id},
+                )
+            await audit.record(
+                session, tenant_id, "optimiser", f"optimiser.{step}", str(row.id),
+                after={"reasons": f"{step.title()}: {row.summary}"},
+            )
+            if row.urgent:
+                subject = (
+                    "A pause or budget cut is overdue"
+                    if keep
+                    else "A pause or budget cut expired unanswered"
+                )
+                told.append((subject, f"Tenant {tenant_id}, {row.target}: {row.summary}"))
+    for subject, detail in told:
+        await alerts.operator(subject, detail)
 
 
 async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
     now = now or datetime.now(UTC)
+    # Stops and cuts first. While one waits to be retried, nothing else goes ahead of it.
     ready = text(
         "SELECT * FROM changes WHERE status = 'approved' AND not_before <= :now "
-        "ORDER BY (action->>'name' <> 'pause'), created_at"  # stops go first
+        f"AND ({URGENT} OR NOT EXISTS (SELECT FROM changes w WHERE w.status = 'approved' "
+        "AND w.not_before > :now AND (w.action->>'name' = 'pause' "
+        "OR coalesce((w.action->>'daily_budget_minor')::bigint < w.before, false)))) "
+        f"ORDER BY (action->>'name' <> 'pause'), NOT {URGENT}, created_at"
     )
+    await _overdue(app, tenant_id, now)
     async with tenant_session(app, tenant_id) as session:
-        await session.execute(
-            text(
-                "UPDATE changes SET status = 'expired' "
-                "WHERE status IN ('pending', 'approved') AND expires_at <= :now"
-            ),
-            {"now": now},
-        )
         first = (await session.execute(ready, {"now": now})).first()
     if first is None:
         return

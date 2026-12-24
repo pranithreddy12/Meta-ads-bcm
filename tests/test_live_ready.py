@@ -11,13 +11,16 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from apps.set_mode import set_mode
 from core.vault import Secret
-from products.meta_ads.meta.account import Insight
+from products.meta_ads.meta.account import AdObject, Insight
 from products.meta_ads.meta.client import Kind, MetaError
 from products.meta_ads.meta.write import LiveMeta
+from simulator.meta import Fault
 from tests.test_ads import World as AdsWorld
 from tests.test_ads import world as ads_world
 from tests.test_audit import alerts  # noqa: F401 - fixture
+from tests.test_changes import budget, go, live, propose, room_to_write, state  # noqa: F401
 from tests.test_launch import World, world  # noqa: F401 - fixture
 
 # The phase 3 world: one live campaign "100" and a simulated account.
@@ -210,3 +213,100 @@ async def test_the_live_client_sets_a_cap_and_reads_lifetime_spend() -> None:
     assert b"spend_cap=12345" in seen[0].content
     assert seen[1].url.path.endswith("/55/insights")
     assert seen[1].url.params["date_preset"] == "maximum"
+
+
+# --- 4: stops and cuts go first and never expire silently ----------------------------------
+# room_to_write (imported) lifts the daily write limit that the launch uses up.
+
+
+def second_campaign(world: World) -> str:
+    world.account.put(AdObject("300", "campaign", "theirs", "ACTIVE", "ACTIVE", None, 5000))
+    return "300"
+
+
+def an_ad(world: World) -> str:
+    return next(o.id for o in world.account.things.values() if o.kind == "ad")
+
+
+async def test_a_cut_goes_before_a_raise(world: World) -> None:
+    one = await live(world)
+    two = second_campaign(world)
+    up = await propose(world, one, "autopilot", 6000)
+    down = await propose(world, two, "autopilot", 4000)
+    world.meta.faults = [Fault.REFUSED]  # whichever is written first meets it
+    await go(world)
+    waits = dict(await world.sql("SELECT id, not_before > created_at FROM changes"))
+    assert waits[down] and not waits[up], "the cut was not the one written first"
+
+
+@pytest.mark.parametrize("stop", [None, 4000], ids=["pause", "cut"])
+async def test_no_raise_while_a_stop_or_cut_waits_to_be_retried(
+    world: World, stop: int | None
+) -> None:
+    one = await live(world)
+    target = an_ad(world) if stop is None else second_campaign(world)
+    first = await propose(world, target, "autopilot", stop)
+    up = await propose(world, one, "autopilot", 6000)
+    world.meta.faults = [Fault.REFUSED]
+    await go(world)
+    await go(world)  # the retry is not due yet
+    assert (await state(world, first))[0] == "approved"
+    assert (await state(world, up))[0] == "approved" and budget(world, one) == 5000
+    await go(world, minutes=2)
+    assert (await state(world, first))[0] == (await state(world, up))[0] == "applied"
+
+
+@pytest.mark.parametrize("stop", [None, 4000], ids=["pause", "cut"])
+async def test_an_overdue_stop_or_cut_is_still_done_and_reported(
+    world: World, alerts: list[Any], stop: int | None
+) -> None:
+    one = await live(world)
+    target = an_ad(world) if stop is None else one
+    late = await propose(world, target, "autopilot", stop, expires_hours=-1)
+    world.meta.faults = [Fault.REFUSED]
+    await go(world)
+    await go(world, minutes=2)
+    assert (await state(world, late))[0] == "applied"
+    assert [a.subject for a in alerts] == ["A pause or budget cut is overdue"]
+
+
+@pytest.mark.parametrize("stop", [None, 4000], ids=["pause", "cut"])
+async def test_an_unanswered_stop_or_cut_expires_loudly(
+    world: World, alerts: list[Any], stop: int | None
+) -> None:
+    one = await live(world)
+    await world.sign(mode="supervised")
+    target = an_ad(world) if stop is None else one
+    ignored = await propose(world, target, "supervised", stop, expires_hours=-1)
+    await go(world)
+    assert (await state(world, ignored))[0] == "expired"
+    assert [a.subject for a in alerts] == ["A pause or budget cut expired unanswered"]
+    assert await world.sql("SELECT 1 FROM audit_log WHERE action = 'optimiser.expired'")
+
+
+async def test_a_raise_never_replaces_an_open_cut(world: World) -> None:
+    one = await live(world)
+    down = await propose(world, one, "autopilot", 4000)
+    with pytest.raises(ValueError):  # propose() finds no row for the raise
+        await propose(world, one, "autopilot", 6000)
+    assert (await state(world, down))[0] == "approved"
+
+
+async def test_a_replaced_change_is_on_the_record(world: World) -> None:
+    one = await live(world)
+    await propose(world, one, "autopilot", 4000)
+    await propose(world, one, "autopilot", 3000)
+    assert await world.sql("SELECT 1 FROM audit_log WHERE action = 'optimiser.replaced'")
+
+
+@pytest.mark.parametrize("stop", [None, 4000], ids=["pause", "cut"])
+async def test_a_stop_or_cut_that_is_refused_alerts(
+    world: World, alerts: list[Any], stop: int | None
+) -> None:
+    one = await live(world)
+    target = an_ad(world) if stop is None else one
+    change = await propose(world, target, "autopilot", stop)
+    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "shadow")
+    await go(world)
+    assert (await state(world, change))[0] == "blocked"
+    assert [a.subject for a in alerts] == ["A pause or budget cut was not done"]

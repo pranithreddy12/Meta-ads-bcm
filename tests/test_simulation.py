@@ -197,7 +197,8 @@ class Client:
         await sync.sync(app, w.tenant, clock)
         before = self.budgets()
         await optimiser.optimise(app, w.tenant, clock)
-        await changes.run(app, w.tenant, clock)
+        for minutes in (0, 2, 20):  # the worker runs this every minute; retries wait 1 or 15
+            await changes.run(app, w.tenant, clock + timedelta(minutes=minutes))
         if number in CURRENCY_WRONG or number in RESTRICTED:
             raised = {k for k, v in self.budgets().items() if v > before.get(k, v)}
             assert not raised, f"client {self.n} day {number}: raised {raised}"
