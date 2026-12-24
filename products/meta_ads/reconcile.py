@@ -5,12 +5,13 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from core import audit
+from core import alerts, audit
 from core.db import Sessions, tenant_session
 from products.meta_ads import sync
 
 
 async def reconcile(app: Sessions, tenant_id: UUID) -> None:
+    drifted: list[str] = []
     async with tenant_session(app, tenant_id) as session:
         if not await session.scalar(text("SELECT 1 FROM launches WHERE status = 'live' LIMIT 1")):
             return
@@ -56,3 +57,9 @@ async def reconcile(app: Sessions, tenant_id: UUID) -> None:
                 row.meta_id,
                 after={"reasons": reasons},
             )
+            if found:
+                drifted.append(f"{row.meta_id}: {reasons}")
+    if drifted:  # after the transaction: the record stands even if the mail server does not
+        await alerts.operator(
+            "Mismatch with what was launched", f"Tenant {tenant_id}. " + " ".join(drifted)
+        )

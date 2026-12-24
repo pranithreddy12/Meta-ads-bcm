@@ -81,6 +81,9 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
         raise
 
     async with tenant_session(app, tenant_id) as session:
+        before = await session.scalar(
+            text("SELECT status FROM ad_accounts WHERE external_id = :a"), {"a": account_id}
+        )
         await session.execute(
             text(
                 "INSERT INTO ad_accounts (tenant_id, external_id, status, timezone, currency, "
@@ -168,5 +171,9 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
                     "actions": json.dumps(row.actions),
                 },
             )
-    if info.status != 1:
-        log.error("ad account of tenant %s is not active (status %s)", tenant_id, info.status)
+    if info.status != 1 and info.status != before:
+        await alerts.operator(
+            "Ad account not active",
+            f"Tenant {tenant_id}, account {account_id}: status {info.status}. It may be "
+            "restricted.",
+        )

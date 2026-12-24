@@ -6,6 +6,7 @@ import hmac
 import logging
 import os
 import smtplib
+import ssl
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -59,7 +60,8 @@ class SmtpMailer:
     def _send(self, email: Email) -> None:
         env = os.environ
         with smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT", "587")), timeout=20) as smtp:
-            smtp.starttls()
+            # The default context does not check certificates; this one does, before the login.
+            smtp.starttls(context=ssl.create_default_context())
             smtp.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
             smtp.send_message(compose(email, env["EMAIL_FROM"]))
 

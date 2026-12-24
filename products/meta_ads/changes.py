@@ -260,12 +260,11 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
                 await _finish(app, tenant_id, change, "blocked", str(why))
             except AccountRestricted:
                 log.error("ad account of tenant %s is restricted: writes frozen", tenant_id)
-                await launch.count_error(app, tenant_id, account, config.max_consecutive_errors)
+                await launch.freeze(app, tenant_id, account)
                 await _finish(app, tenant_id, change, "blocked", "the ad account is restricted")
                 return
             except (MetaError, httpx.HTTPError) as error:
-                errors = await launch.count_error(app, tenant_id, account)
-                if errors >= config.max_consecutive_errors:
+                if await launch.failed_write(app, tenant_id, account):
                     log.error("write queue stopped for tenant %s: %s", tenant_id, error)
                     await _finish(app, tenant_id, change, "failed", str(error))
                 else:

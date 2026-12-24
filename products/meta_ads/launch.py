@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 
-from core import audit, brain, mandates, niche, policy, storage
+from core import alerts, audit, brain, mandates, niche, policy, storage
 from core.contract import ActionKind, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import compliance, ingest, optimiser, sync
@@ -433,6 +433,27 @@ async def count_error(app: Sessions, tenant_id: UUID, account: str, to: int | No
         )
 
 
+async def failed_write(app: Sessions, tenant_id: UUID, account: str) -> bool:
+    """One more error in a row. True when that stops the queue, which alerts."""
+    limit = policy.load_config().max_consecutive_errors
+    errors = await count_error(app, tenant_id, account)
+    if errors == limit:
+        await alerts.operator(
+            "Write queue stopped",
+            f"Tenant {tenant_id}, account {account}: {limit} errors in a row. Nothing more is "
+            "written until someone looks.",
+        )
+    return errors >= limit
+
+
+async def freeze(app: Sessions, tenant_id: UUID, account: str) -> None:
+    """Meta restricted the account: no more writes, and a person is told."""
+    await count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
+    await alerts.operator(
+        "Ad account restricted", f"Tenant {tenant_id}, account {account}: writes are frozen."
+    )
+
+
 async def run(app: Sessions, tenant_id: UUID) -> None:
     """Take one launch. It stays 'requested' until it is live or stopped, so a crash resumes."""
     async with tenant_session(app, tenant_id) as session:
@@ -471,13 +492,15 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
         except Mismatch as error:
             log.error("launch stopped for tenant %s: %s", tenant_id, error)
             await _finish(app, tenant_id, launch["id"], "mismatch", str(error))
+            await alerts.operator(
+                "Read-back mismatch, launch stopped", f"Tenant {tenant_id}: {error}"
+            )
         except AccountRestricted:
             log.error("ad account of tenant %s is restricted: writes frozen", tenant_id)
-            await count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
+            await freeze(app, tenant_id, account)
             await _finish(app, tenant_id, launch["id"], "blocked", "the ad account is restricted")
         except (MetaError, httpx.HTTPError) as error:
-            errors = await count_error(app, tenant_id, account)
-            if errors >= policy.load_config().max_consecutive_errors:
+            if await failed_write(app, tenant_id, account):
                 log.error("write queue stopped for tenant %s: %s", tenant_id, error)
                 await _finish(app, tenant_id, launch["id"], "failed", str(error))
                 return

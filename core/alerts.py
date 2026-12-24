@@ -1,4 +1,6 @@
-"""Email the operator. Never raises: a broken mail server must not stop a pause."""
+"""Email the operator. Never raises: a broken mail server must not stop a pause.
+
+python -m core.alerts     sends a test alert, to check real delivery"""
 
 import logging
 import os
@@ -22,3 +24,13 @@ async def operator(subject: str, body: str) -> bool:
     except Exception:
         log.exception("the alert email failed")
         return False
+
+
+if __name__ == "__main__":
+    import asyncio
+    import sys
+
+    from core import redact
+
+    redact.install()
+    sys.exit(0 if asyncio.run(operator("Test alert", "If you can read this, alerts work.")) else 1)

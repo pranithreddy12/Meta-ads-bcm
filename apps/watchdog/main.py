@@ -128,6 +128,17 @@ async def check_tenant(
                     after={"reasons": reasons, "paused": paused, "failed": failed},
                     mandate_version=mandate.version,
                 )
+        if not seen:
+            what = "spend spike" if spiking else "cap reached"
+            outcome = f"paused {', '.join(paused)}"
+            if failed or not paused:
+                what += ", NOT paused"
+                why = "pausing failed" if failed else "the mandate does not allow it"
+                outcome = f"still running {', '.join(failed or active)}: {why}"
+            await alerts.operator(
+                f"Watchdog: {what}",
+                f"Tenant {tenant_id}, account {account_id}: {', '.join(reasons)}; {outcome}.",
+            )
     return reasons
 
 

@@ -4,7 +4,7 @@ import io
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime
 from importlib.util import find_spec
 from pathlib import Path
@@ -17,17 +17,20 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from apps.watchdog.meta import LiveGuard
+from core import alerts as alerts_module
 from core import crm, killswitch, niche, redact
 from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.vault import Secret
 from products.followup import product as followup
-from products.meta_ads import launch, optimiser
-from products.meta_ads.meta.account import AdObject, LiveAccount
+from products.meta_ads import launch, optimiser, reconcile, sync
+from products.meta_ads.meta.account import AccountInfo, AdObject, LiveAccount
 from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
 from products.meta_ads.meta.write import LiveMeta, payload
+from simulator.meta import Fault
 from tests.conftest import Database
+from tests.smtp_server import Server, certificate
 from tests.test_ads import World as AdsWorld
 from tests.test_ads import today
 from tests.test_ads import world as ads_world
@@ -596,3 +599,105 @@ async def test_ordinary_or_unjudgeable_spend_is_left_alone(
     history(ads, spent, days)
     assert await ads.guard() == []
     assert ads.status() == "ACTIVE"
+
+
+# --- 10: the operator hears about it -------------------------------------------------------
+
+
+def told(alerts: list[Any], word: str) -> bool:
+    return any(word in m.subject.lower() for m in alerts)
+
+
+@pytest.fixture
+def mail_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    server = Server(*certificate(tmp_path))
+    for name, value in {
+        "EMAIL_MODE": "smtp", "EMAIL_FROM": "alerts@example.test", "SMTP_HOST": "localhost",
+        "SMTP_PORT": str(server.server_address[1]), "SMTP_USER": "u", "SMTP_PASSWORD": "p",
+        "OPERATOR_EMAIL": "ops@example.test",
+    }.items():
+        monkeypatch.setenv(name, value)
+    server.trust = lambda: monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "cert.pem"))
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+async def test_an_alert_is_delivered_over_smtp(mail_server: Any) -> None:
+    mail_server.trust()
+    assert await alerts_module.operator("Write queue stopped", "details here") is True
+    [message] = mail_server.messages
+    assert "Subject: Write queue stopped" in message and "To: ops@example.test" in message
+    assert "details here" in message and "Unsubscribe" not in message
+
+
+async def test_no_password_goes_to_a_server_we_cannot_verify(mail_server: Any) -> None:
+    assert await alerts_module.operator("x", "y") is False
+    assert not mail_server.logins and not mail_server.messages
+
+
+async def test_a_restricted_account_alerts(world: World, alerts: list[Any]) -> None:  # noqa: F811
+    await world.sign()
+    await world.launched()
+    world.meta.restricted.add("act_1")
+    await world.run()
+    assert told(alerts, "restricted")
+
+
+async def test_an_account_found_inactive_by_sync_alerts_once(
+    ads: AdsWorld, alerts: list[Any]
+) -> None:
+    await ads.sync()
+    ads.meta.info = AccountInfo(2, "AUD", "Australia/Sydney")
+    await ads.sync()
+    await ads.sync()
+    assert len(alerts) == 1 and told(alerts, "not active")
+
+
+async def test_a_stopped_write_queue_alerts(world: World, alerts: list[Any]) -> None:  # noqa: F811
+    await world.sign()
+    await world.launched()
+    world.meta.faults = [Fault.RATE_LIMIT] * 3
+    await world.run(3)
+    assert told(alerts, "queue")
+
+
+async def test_a_read_back_mismatch_alerts(
+    world: World, alerts: list[Any], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    await world.sign()
+    await world.launched()
+    monkeypatch.setattr(world.meta, "differences", lambda *_: ["name"])
+    await world.run()
+    assert told(alerts, "mismatch")
+
+
+async def test_a_hand_edit_of_a_live_campaign_alerts(
+    world: World, alerts: list[Any]  # noqa: F811
+) -> None:
+    await world.sign()
+    await world.launched()
+    await world.run()
+    [campaign] = world.made(Kind.CAMPAIGN)
+    world.account.things[campaign.id] = replace(
+        world.account.things[campaign.id], daily_budget=9999
+    )
+    await sync.sync(world.sessions["app"], world.tenant)
+    await reconcile.reconcile(world.sessions["app"], world.tenant)
+    assert told(alerts, "mismatch")
+
+
+@pytest.mark.parametrize("how", ["works", "fails"])
+async def test_a_watchdog_stop_alerts(
+    ads: AdsWorld, alerts: list[Any], monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    async def refused(*_: Any) -> None:
+        raise httpx.HTTPError("no")
+
+    if how == "fails":
+        monkeypatch.setattr(ads.meta, "pause", refused)
+    await ads.sign()
+    history(ads, 5000)
+    await ads.guard()
+    assert told(alerts, "spike")
+    assert told(alerts, "not paused") == (how == "fails")
