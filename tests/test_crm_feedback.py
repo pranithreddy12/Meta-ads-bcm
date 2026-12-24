@@ -4,6 +4,7 @@
 
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs
 from uuid import UUID
 
@@ -206,3 +207,32 @@ async def test_you_are_told_once_when_an_account_qualifies(
     await work(crm_world)
     await work(crm_world)
     assert len(alerts) == 1 and "Conversion Leads" in str(alerts[0])
+
+
+async def test_many_refused_events_do_not_hold_back_the_good_ones(
+    crm_world: World, monkeypatch: pytest.MonkeyPatch, alerts: list[Any]
+) -> None:
+    ids = [3_000_000_000_000_000 + n for n in range(200)]
+    for lead_id in ids:
+        await add(crm_world, str(lead_id))
+    crm_world.meta.unknown_leads = set(ids[::5])
+    monkeypatch.setattr(crm_feedback.asyncio, "sleep", AsyncMock())
+    for _ in range(3):  # the relay hands over 100 at a time
+        await work(crm_world)
+    assert len(crm_world.meta.events) == 160
+
+
+async def test_events_refused_before_do_not_delay_new_ones(
+    crm_world: World, monkeypatch: pytest.MonkeyPatch, alerts: list[Any]
+) -> None:
+    old = [4_000_000_000_000_000 + n for n in range(60)]
+    for lead_id in old:
+        await add(crm_world, str(lead_id))
+    crm_world.meta.unknown_leads = set(old)
+    monkeypatch.setattr(crm_feedback.asyncio, "sleep", AsyncMock())
+    await work(crm_world)  # all refused: gives up after MAX_CALLS
+    await work(crm_world)
+    for n in range(3):
+        await add(crm_world, str(5_000_000_000_000_000 + n))
+    await work(crm_world)
+    assert len(crm_world.meta.events) == 3

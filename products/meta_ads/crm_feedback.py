@@ -25,7 +25,10 @@ log = logging.getLogger(__name__)
 
 MAX_AGE = timedelta(days=7)
 BATCH = 1000
-MAX_CALLS = 40  # a run; finding one bad event among a thousand takes about twenty
+# Calls a run. If nothing at all is accepted the fault is ours or the whole dataset's, so stop
+# early; once something is, go on until the refused events are alone.
+MAX_CALLS = 40
+HARD_CALLS = 500  # about 17 minutes at the write pace; the rest go next hour
 # Meta's guidelines for optimising for lead quality [V]; the name of that goal in the API is not
 # confirmed, so a person switches it.
 MONTHLY_LEADS = 250
@@ -87,8 +90,8 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
         rows = (
             await session.execute(
                 text(
-                    "SELECT id, meta_lead_id, stage, event_time FROM crm_events "
-                    "WHERE status = 'pending' ORDER BY event_time, id LIMIT :n"
+                    "SELECT id, meta_lead_id, stage, event_time, refused FROM crm_events "
+                    "WHERE status = 'pending' ORDER BY refused, event_time, id LIMIT :n"
                 ),
                 {"n": BATCH},
             )
@@ -116,13 +119,16 @@ async def _send(
     test_code = os.environ.get("META_TEST_EVENT_CODE")
     sent: list[UUID] = []
     errors: list[str] = []
+    refused: list[UUID] = []
     try:
         client = launch.client_for(conn)
         # One refused event discards its batch, so halve it until the bad ones are alone.
-        parts, calls = [rows], 0
+        # A stack, last first: new events before ones refused earlier, newer half first.
+        again, fresh = [r for r in rows if r.refused], [r for r in rows if not r.refused]
+        parts, calls = [p for p in (again, fresh) if p], 0
         pace = policy.load_config().write_pace_seconds
-        while parts and calls < MAX_CALLS:
-            part = parts.pop(0)
+        while parts and calls < (HARD_CALLS if sent else MAX_CALLS):
+            part = parts.pop()
             if calls:
                 await asyncio.sleep(pace)
             calls += 1
@@ -134,6 +140,7 @@ async def _send(
             except MetaError as error:
                 if len(part) == 1:
                     errors.append(str(error))
+                    refused.append(part[0].id)
                 else:
                     half = len(part) // 2
                     parts += [part[:half], part[half:]]
@@ -150,6 +157,11 @@ async def _send(
         for event_id in sent:
             await session.execute(
                 text("UPDATE crm_events SET status = 'sent' WHERE id = :id"), {"id": event_id}
+            )
+        for event_id in refused:
+            await session.execute(
+                text("UPDATE crm_events SET refused = refused + 1 WHERE id = :id"),
+                {"id": event_id},
             )
         if not errors:
             return
