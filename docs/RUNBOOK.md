@@ -65,3 +65,23 @@ Set the mode (every install starts in shadow, which writes nothing):
 
 A stopped launch can leave PAUSED objects in Ads Manager. They spend nothing. A new launch
 makes new ones, so delete the old ones by hand.
+
+## Supervised and autopilot
+
+Start every new client in supervised mode for 14 days. Before switching to autopilot check:
+tracking works, at least 10 leads were handled correctly, no ad rejections are open, and you have
+read the decision log.
+
+The owner approves or rejects changes on the dashboard (`GET/POST .../meta-ads/changes`).
+
+| Change status | Meaning |
+|---|---|
+| pending | waiting for a click; dropped after 24 hours |
+| approved | queued; applied within a minute |
+| applied | done and read back from Meta |
+| blocked | the policy engine said no; `error` says why |
+| stale | someone changed the budget by hand first |
+| failed | three Meta errors, or a fault on our side |
+
+After three errors the account's write queue stops. Fix the cause, then run
+`python -m apps.set_mode TENANT_ID MODE`, which restarts it.

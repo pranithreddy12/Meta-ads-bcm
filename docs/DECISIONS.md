@@ -35,7 +35,7 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
   check, whatever kind it declares. Lowering an existing budget skips only the cap checks.
 - In supervised mode the optimiser's pauses wait for a click. The watchdog does not.
 - Weekly and monthly caps must hold both for the rest of this period and for a full later one
-  (7 and 31 days). So a weekly cap under 7.75 x the daily budget limits the budget.
+  (7 and 31 days). The multiples this needs changed in phase 6 (below).
 - Weeks start Monday. Meta's week start is unverified.
 - Meta's developer docs say a day can spend 25% over the daily budget
   (developers.facebook.com/docs/marketing-api/bidding/overview/budgets, read 2026-12-24).
@@ -119,3 +119,24 @@ Unverified against a real account (official pages did not settle them):
 - How soon a new object shows in a list after a timed-out create. We wait one minute.
 - Special ad categories (EMPLOYMENT) may need `special_ad_category_country` and other
   targeting limits. Do not launch a recruitment ad live until checked.
+
+## Phase 6: supervised and autopilot (2026-12-24)
+
+- **Cap math tightened.** The old check allowed one heavy day per week. Meta's week (Sunday to
+  Saturday) does not line up with a mandate week (Monday), so one mandate week can hold most of
+  one Meta week plus the first day of the next. The check now assumes a day up to 1.75 x and a
+  Meta week up to 7 x the daily budget. A weekly cap must be 8.75 x the daily budget (was 7.75)
+  and a monthly cap up to 35 x (was 31.75) before it stops limiting the budget.
+- Meta's developer page confirms 25% over on one day. It does not state the weekly limit; that
+  is an assumption [A] in `config/policy.yaml`. The 8.75 x bound also covers 25% every day.
+- The optimiser writes only two things: pause, and a campaign's daily budget. It never unpauses.
+- One open change per target; a newer decision replaces it. Unclicked changes expire in 24 h.
+- A budget that no longer matches what the decision saw was changed by hand: left alone.
+- Launch writes count toward the 10 writes a day, so no budget change on a launch day.
+  Pauses are never limited.
+- Proposed steps are cut to the mandate's `max_step_pct`.
+- Not enforced in code: the promotion checks before autopilot (the operator does them with
+  `apps.set_mode`). Fatigue and quality guard are advice; no new creative batch is started.
+- Not built: ranking by cost per qualified lead, email alerts, `spend_ledger`.
+- The 90-day simulation leaves the watchdog out, so the policy engine holds the caps alone.
+  CI runs it with 50 clients (`SIM_TENANTS`).

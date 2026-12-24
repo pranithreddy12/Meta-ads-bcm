@@ -1,7 +1,15 @@
 # Automation Platform
 
 Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
-Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **5**.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **6**.
+
+## Phase 6: supervised and autopilot
+
+The daily optimiser queues pauses and budget changes. In supervised mode each one waits for the
+owner's click; in autopilot it is applied at once. Both pass the policy engine again just before
+the write. The 90-day simulation runs with 3 clients in `pytest`; for the gate:
+
+    SIM_TENANTS=50 uv run pytest -s tests/test_simulation.py
 
 ## Phase 5: launcher and reconciler
 
