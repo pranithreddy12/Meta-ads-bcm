@@ -2,8 +2,10 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
+from urllib.parse import parse_qs
 from uuid import UUID
 from zoneinfo import available_timezones
 
@@ -21,6 +23,7 @@ from apps.api.deps import MEMBER, OWNER, Member, get_sessions, rows
 from apps.watchdog import pause
 from core import (
     ai,
+    alerts,
     audit,
     brain,
     crm,
@@ -506,6 +509,49 @@ async def meta_webhook(
         raise HTTPException(401, "bad signature")
     await webhook.accept(sessions, body)
     return {"ok": True}
+
+
+@app.post("/meta/data-deletion")
+async def data_deletion(
+    request: Request, sessions: Sessions = Depends(get_sessions)
+) -> dict[str, str]:
+    """Meta calls this when a person who logged in with Facebook asks for their data to be
+    deleted. It is written down for the operator, who completes it."""
+    secret, base = os.environ.get("META_APP_SECRET"), os.environ.get("PUBLIC_URL")
+    if not secret or not base:
+        raise HTTPException(503, "not configured")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 10_000:
+            raise HTTPException(413, "too large")
+    form = parse_qs(body.decode("ascii", "replace"))
+    user_id = webhook.deletion_user(secret, form.get("signed_request", [""])[0])
+    if user_id is None:
+        raise HTTPException(401, "bad signature")
+    code = secrets.token_hex(16)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            text("INSERT INTO deletion_requests (code, meta_user_id) VALUES (:c, :u)"),
+            {"c": code, "u": user_id},
+        )
+    await alerts.operator("Meta data deletion request", f"Complete it in the console: {code}")
+    return {"url": f"{base.rstrip('/')}/meta/data-deletion/{code}", "confirmation_code": code}
+
+
+@app.get("/meta/data-deletion/{code}", response_class=PlainTextResponse)
+async def deletion_status(code: str, sessions: Sessions = Depends(get_sessions)) -> str:
+    async with sessions() as session:
+        found = (
+            await session.execute(
+                text("SELECT completed_at FROM deletion_requests WHERE code = :c"), {"c": code}
+            )
+        ).first()
+    if found is None:
+        raise HTTPException(404, "not found")
+    if found.completed_at:
+        return f"Your data deletion request was completed on {found.completed_at:%Y-%m-%d}."
+    return "Your data deletion request was received. We complete it within 30 days."
 
 
 def signed(tenant_id: UUID, contact_id: UUID, signature: str) -> None:

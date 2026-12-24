@@ -112,3 +112,29 @@ async def paid(invoice_id: UUID, console: Sessions = Depends(get_console)) -> No
         )
     if not found:
         raise HTTPException(404, "not found")
+
+
+@router.get("/data-deletions")
+async def data_deletions(console: Sessions = Depends(get_console)) -> list[dict[str, Any]]:
+    """Meta's deletion requests still to do."""
+    query = text(
+        "SELECT code, meta_user_id, created_at FROM deletion_requests "
+        "WHERE completed_at IS NULL ORDER BY created_at"
+    )
+    async with console() as session:
+        return [dict(r._mapping) for r in await session.execute(query)]
+
+
+@router.post("/data-deletions/{code}/done", status_code=204)
+async def data_deleted(code: str, console: Sessions = Depends(get_console)) -> None:
+    async with console() as session, session.begin():
+        found = await session.scalar(
+            text(
+                "UPDATE deletion_requests SET completed_at = now() "
+                "WHERE code = :c AND completed_at IS NULL RETURNING code"
+            ),
+            {"c": code},
+        )
+    if not found:
+        raise HTTPException(404, "not found")
+

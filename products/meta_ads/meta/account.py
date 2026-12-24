@@ -60,6 +60,10 @@ class AccountReader(Protocol):
         self, token: Secret, account_id: str, since: date, until: date, currency: str
     ) -> dict[date, int]: ...
 
+    async def period(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, tuple[int, int]]: ...
+
 
 def act(account_id: str) -> str:
     number = account_id.removeprefix("act_")
@@ -147,3 +151,18 @@ class LiveAccount(Graph):
             date.fromisoformat(r["date_start"]): to_minor(r.get("spend", "0"), currency)
             for r in rows
         }
+
+    async def period(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, tuple[int, int]]:
+        """(reach, clicks) by ad over the whole period. Reach counts people once, so daily
+        rows cannot be added up: no time_increment here. Field names from Meta's SDK."""
+        rows = await self.all(
+            token,
+            f"{act(account_id)}/insights",
+            level="ad",
+            time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+            fields="ad_id,reach,clicks",
+        )
+        return {r["ad_id"]: (int(r.get("reach", 0)), int(r.get("clicks", 0))) for r in rows}
+

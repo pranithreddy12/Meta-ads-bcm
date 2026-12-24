@@ -12,6 +12,7 @@ class SimulatedAccount:
         self.info = AccountInfo(1, currency, timezone)
         self.things: dict[str, AdObject] = {}
         self.rows: list[Insight] = []
+        self.reached: dict[str, tuple[int, int]] = {}  # ad id: (reach, clicks)
         self.lifetime: dict[str, int] = {}  # per campaign, where rows do not go back far
         self.hidden: list[tuple[date, int]] = []  # spent by ads since deleted or archived
 
@@ -37,6 +38,11 @@ class SimulatedAccount:
             if since <= day <= until:
                 totals[day] = totals.get(day, 0) + amount
         return totals
+
+    async def period(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, tuple[int, int]]:
+        return dict(self.reached)
 
     # the watchdog's view
     async def timezone(self, token: Secret, account_id: str) -> str:

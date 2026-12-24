@@ -4,7 +4,16 @@ import { SignInButton, useAuth } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-type Ad = { id: string; name: string; status: string; spend: number; leads: number };
+type Ad = {
+  id: string;
+  name: string;
+  status: string;
+  spend: number;
+  impressions: number;
+  reach: number | null;
+  clicks: number | null;
+  leads: number;
+};
 type Activity = { at: string; what: string; target: string; reason: string; mode: string | null };
 type Change = {
   id: string;
@@ -106,6 +115,10 @@ export default function Dashboard() {
           Pause everything
         </button>
       </header>
+      <p>
+        <a href={`/t/${tenantId}/leads`}>Leads</a> · <a href={`/t/${tenantId}/ads`}>Ads</a> ·{" "}
+        <a href={`/t/${tenantId}/onboarding`}>Setup and billing</a>
+      </p>
       {message && <p role="status">{message}</p>}
       {data && (
         <>
@@ -148,7 +161,10 @@ export default function Dashboard() {
           <div className="scroll">
             <table>
               <thead>
-                <tr><th>Ad</th><th>Status</th><th>Spend</th><th>Leads</th></tr>
+                <tr>
+                  <th>Ad</th><th>Status</th><th>Spend</th><th>Impressions</th><th>Reach</th>
+                  <th>Clicks</th><th>Leads (conversions)</th>
+                </tr>
               </thead>
               <tbody>
                 {data.ads.map((ad) => (
@@ -156,6 +172,9 @@ export default function Dashboard() {
                     <td>{ad.name}</td>
                     <td>{ad.status.toLowerCase()}</td>
                     <td>{money(ad.spend)}</td>
+                    <td>{ad.impressions}</td>
+                    <td>{ad.reach ?? "–"}</td>
+                    <td>{ad.clicks ?? "–"}</td>
                     <td>{ad.leads}</td>
                   </tr>
                 ))}

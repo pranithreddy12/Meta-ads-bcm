@@ -42,7 +42,7 @@ async def summary(ctx: TenantContext, days: int) -> dict[str, Any]:
         text(
             "SELECT o.meta_id AS id, o.name, o.effective_status AS status, "
             "coalesce(i.spend, 0)::bigint AS spend, coalesce(i.impressions, 0)::bigint "
-            "AS impressions, coalesce(l.leads, 0) AS leads FROM ad_objects o "
+            "AS impressions, o.reach, o.clicks, coalesce(l.leads, 0) AS leads FROM ad_objects o "
             "LEFT JOIN (SELECT ad_id, sum(spend) AS spend, sum(impressions) AS impressions "
             "FROM insights_daily WHERE date >= :since GROUP BY ad_id) i ON i.ad_id = o.meta_id "
             "LEFT JOIN (SELECT ad_external_id, count(*) AS leads FROM leads "
@@ -74,6 +74,10 @@ async def summary(ctx: TenantContext, days: int) -> dict[str, Any]:
         "bookings": bookings,
         "cost_per_lead": round(spend / total) if total else None,
         "cost_per_qualified": round(spend / qualified) if qualified else None,
-        "ads": [dict(r._mapping) for r in ads],
+        # Reach and clicks are only read for the last 7 days.
+        "ads": [
+            dict(r._mapping) | ({} if days == 7 else {"reach": None, "clicks": None})
+            for r in ads
+        ],
         "activity": [dict(r._mapping) for r in activity],
     }

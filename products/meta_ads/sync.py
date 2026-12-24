@@ -76,6 +76,7 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
         objects = await reader.objects(conn.token, account_id)
         insights = await reader.insights(conn.token, account_id, since, today, info.currency)
         totals = await reader.account_spend(conn.token, account_id, since, today, info.currency)
+        week = await reader.period(conn.token, account_id, today - timedelta(days=6), today)
     except Exception:
         await _unreadable(app, tenant_id, account_id)
         raise
@@ -146,6 +147,18 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
             await session.execute(
                 text("UPDATE ad_objects SET effective_status = 'GONE' WHERE meta_id = :id"),
                 {"id": gone},
+            )
+        await session.execute(
+            text(
+                "UPDATE ad_objects SET reach = 0, clicks = 0 WHERE account_id = :a "
+                "AND (reach, clicks) IS DISTINCT FROM (0, 0)"  # untouched rows stay untouched
+            ),
+            {"a": account_id},
+        )
+        for ad_id, (reach, clicks) in week.items():
+            await session.execute(
+                text("UPDATE ad_objects SET reach = :r, clicks = :c WHERE meta_id = :id"),
+                {"r": reach, "c": clicks, "id": ad_id},
             )
         for day, spent in totals.items():
             await session.execute(

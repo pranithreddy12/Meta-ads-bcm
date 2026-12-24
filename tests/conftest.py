@@ -72,7 +72,7 @@ async def sessions(database: Database) -> dict[str, Sessions]:
         "admin", "app", "relay", "watchdog", "console"
     )}
     async with made["admin"]() as session, session.begin():
-        await session.execute(text("TRUNCATE tenants CASCADE"))
+        await session.execute(text("TRUNCATE tenants, deletion_requests CASCADE"))
     yield made
     for maker in made.values():
         await maker.kw["bind"].dispose()

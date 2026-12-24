@@ -31,6 +31,7 @@ export default function Operator() {
   const { isLoaded, isSignedIn, call } = useApi();
   const [clients, setClients] = useState<Client[]>([]);
   const [message, setMessage] = useState("");
+  const [deletions, setDeletions] = useState<{ code: string; meta_user_id: string }[]>([]);
 
   const run = useCallback(
     async (work?: () => Promise<unknown>) => {
@@ -38,6 +39,7 @@ export default function Operator() {
       try {
         await work?.();
         setClients(await call<Client[]>("operator/clients"));
+        setDeletions(await call("operator/data-deletions"));
       } catch (e) {
         setMessage((e as Error).message);
       }
@@ -65,6 +67,14 @@ export default function Operator() {
         <button onClick={() => flip(false)}>Release</button>
       </header>
       {message && <p role="alert">{message}</p>}
+      {deletions.map((d) => (
+        <p key={d.code} role="alert">
+          Meta data deletion requested by Facebook user {d.meta_user_id}.{" "}
+          <button onClick={() => void run(() => call(`operator/data-deletions/${d.code}/done`, "POST"))}>
+            Mark done
+          </button>
+        </p>
+      ))}
       <div className="scroll">
         <table>
           <thead>

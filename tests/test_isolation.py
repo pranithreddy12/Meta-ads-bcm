@@ -21,7 +21,7 @@ from tests.test_api import auth, client, make_tenant  # noqa: F401 - fixture
 
 # tenants is isolated on id; the rest are global by design.
 GLOBAL_TABLES = {"alembic_version", "tenants", "deletion_log", "niche_pack_versions",
-                 "webhook_events", "webhook_routes"}
+                 "webhook_events", "webhook_routes", "deletion_requests"}
 
 
 async def test_every_table_forces_row_level_security(sessions: dict[str, Sessions]) -> None:

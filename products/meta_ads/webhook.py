@@ -2,6 +2,7 @@
 2026-12-24. The docs say "SHA256 signature using the payload and your app's App Secret"; we use
 HMAC-SHA256, to be confirmed with the first real test lead."""
 
+import base64
 import hashlib
 import hmac
 import json
@@ -15,6 +16,26 @@ from core.db import Sessions
 def valid_signature(secret: str, body: bytes, header: str) -> bool:
     expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected.encode(), header.encode())
+
+
+def deletion_user(secret: str, signed_request: str) -> str | None:
+    """The app-scoped user id in Meta's signed_request (data deletion callback docs, read
+    2026-12-24), or None if it is not signed with our app secret."""
+    try:
+        signature, payload = signed_request.split(".", 1)
+        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, _unbase64(signature)):
+            return None
+        data = json.loads(_unbase64(payload))
+        if data["algorithm"].upper() != "HMAC-SHA256":
+            return None
+        return str(data["user_id"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _unbase64(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
 def lead_changes(body: bytes) -> list[dict[str, str]]:

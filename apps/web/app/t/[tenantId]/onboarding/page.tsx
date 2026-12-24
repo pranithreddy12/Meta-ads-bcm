@@ -55,6 +55,7 @@ export default function Onboarding() {
   const [fit, setFit] = useState<Fit | null>(null);
   const [offer, setOffer] = useState("");
   const [message, setMessage] = useState("");
+  const [leadDelivery, setLeadDelivery] = useState("");
 
   const refresh = useCallback(async () => {
     setState(await call<State>(`${base}/onboarding`));
@@ -122,13 +123,18 @@ export default function Onboarding() {
     });
   });
 
-  const finish = submit((form) =>
-    call(`${base}/connect/meta/finish`, "POST", {
+  const finish = submit(async (form) => {
+    const reply = await call<{ subscribed: boolean }>(`${base}/connect/meta/finish`, "POST", {
       page_id: form.get("page_id"),
       ad_account_id: form.get("ad_account_id"),
       dataset_id: form.get("dataset_id") || null,
-    }),
-  );
+    });
+    setLeadDelivery(
+      reply.subscribed
+        ? "Connected. Your Page now sends us new leads at once."
+        : "Connected. We check your Page for new leads every 15 minutes.",
+    );
+  });
 
   const goal = submit(async (form) => {
     const cpl = Math.round(Number(form.get("cpl")) * 100);
@@ -179,6 +185,8 @@ export default function Onboarding() {
           ))}
         </ol>
       )}
+
+      {leadDelivery && <p role="status">{leadDelivery}</p>}
 
       {state?.next === "business" && (
         <form onSubmit={business}>

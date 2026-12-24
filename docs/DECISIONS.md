@@ -214,3 +214,13 @@ Gate "a new client goes live without code changes": met **against the simulator 
   form (the client still makes one in Meta by hand), message cost and support hours per client.
 - Unverified: the whole Facebook login against Meta (dialog URL, token exchange, Page list, Page
   subscription), and every web screen in a browser (needs a Clerk app).
+
+## Phase 9: App Review preparation (2026-12-24)
+
+Gate "three paying clients": **not met**. It needs your submission, Meta's approval and two more
+clients. The pack is docs/APP_REVIEW.md.
+
+- The data deletion callback records each signed request for you to complete; nothing is deleted
+  automatically, because Meta sends only an app-scoped user id.
+- Privacy, terms and deletion pages are drafts, not legal advice.
+- Reach and clicks are read once for the last 7 days, not added up day by day.
