@@ -28,7 +28,8 @@ async def account_row(ctx: TenantContext) -> Any:
     return (
         await ctx.session.execute(
             text(
-                "SELECT external_id, status, timezone, currency, last_synced_at "
+                "SELECT external_id, status, timezone, currency, last_synced_at, "
+                "consecutive_errors "
                 "FROM ad_accounts ORDER BY last_synced_at DESC LIMIT 1"
             )
         )
@@ -82,9 +83,12 @@ async def snapshot(ctx: TenantContext, now: datetime) -> policy.Snapshot:
         account=policy.AccountState(
             active=account.status == 1,
             restricted=account.status in (2, 7),
-            consecutive_errors=0,
+            consecutive_errors=account.consecutive_errors,
         ),
-        writes_today=0,  # nothing writes to Meta yet
+        writes_today=await ctx.session.scalar(
+            text("SELECT count(*) FROM audit_log WHERE action = 'meta.write' AND created_at >= :d"),
+            {"d": now.astimezone(ZoneInfo(account.timezone)).replace(hour=0, minute=0)},
+        ),
     )
 
 

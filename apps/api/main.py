@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from apps.api.auth import current_user
 from core import (
@@ -34,7 +35,7 @@ from core import (
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 from core.registry import discover
-from products.meta_ads import dashboard, webhook
+from products.meta_ads import dashboard, launch, webhook
 from products.meta_ads.settings import Settings as AdsSettings
 
 redact.install()
@@ -418,6 +419,41 @@ async def creative_image(creative_id: UUID, m: Member = MEMBER) -> Response:
     if not key:
         raise HTTPException(404, "not found")
     return Response(await storage.store().get(key), media_type="image/png")
+
+
+class NewLaunch(BaseModel):
+    plan_id: UUID
+    daily_budget_minor: int = Field(gt=0, le=100_000_000)
+
+
+@app.post("/tenants/{tenant_id}/meta-ads/launches", status_code=202)
+async def request_launch(body: NewLaunch, m: Member = OWNER) -> dict[str, UUID]:
+    """The owner's click is the approval. The amount is theirs; no model chooses it."""
+    try:
+        return {"id": await launch.request(m.ctx, body.plan_id, body.daily_budget_minor, m.user)}
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    except IntegrityError as error:
+        raise HTTPException(409, "that plan is already launching or live") from error
+
+
+@app.get("/tenants/{tenant_id}/meta-ads/launches")
+async def launches(m: Member = MEMBER) -> list[dict[str, Any]]:
+    found = await rows(
+        m,
+        "SELECT id, plan_id, status, error, daily_budget, created_at FROM launches "
+        "ORDER BY created_at DESC LIMIT 20",
+    )
+    objects = await rows(
+        m, "SELECT launch_id, kind, meta_id, drift FROM desired_objects ORDER BY seq"
+    )
+    return [{**x, "objects": [o for o in objects if o["launch_id"] == x["id"]]} for x in found]
+
+
+@app.post("/tenants/{tenant_id}/meta-ads/launches/{launch_id}/retry", status_code=204)
+async def retry_launch(launch_id: UUID, m: Member = OWNER) -> None:
+    if not await launch.retry(m.ctx, launch_id, m.user):
+        raise HTTPException(404, "not found")
 
 
 # ---- public: Meta webhook and unsubscribe ----

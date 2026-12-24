@@ -57,4 +57,6 @@ class Graph:
             if not page["data"] or not next_after or next_after == after:
                 break
             after = next_after
+        else:  # a short list could make the launcher create a duplicate
+            raise httpx.HTTPError(f"too many pages from {path}")
         return found

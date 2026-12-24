@@ -92,7 +92,7 @@ async def test_every_tenant_endpoint_is_404_for_outsiders(client: AsyncClient) -
     assert len(routes) >= 12
     ids = {"{tenant_id}": a, "{claim_id}": str(uuid4()), "{switch_id}": str(uuid4())}
     ids |= {"{key}": "offer", "{step}": "approve", "{lead_id}": str(uuid4())}
-    ids |= {"{product_key}": "followup", "{creative_id}": str(uuid4())}
+    ids |= {"{product_key}": "followup", "{creative_id}": str(uuid4()), "{launch_id}": str(uuid4())}
     for route in routes:
         path = route.path
         for name, value in ids.items():

@@ -1,14 +1,16 @@
-"""The only door to Meta. Names here are ours, not Meta's: the live client maps them
-after its author has read the current API docs."""
+"""The only door to Meta for writes. Names here are ours; meta/write.py maps them to Meta's."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class Kind(StrEnum):
+    LEAD_FORM = "lead_form"
     CAMPAIGN = "campaign"
     AD_SET = "ad_set"
+    CREATIVE = "creative"
     AD = "ad"
 
 
@@ -17,15 +19,23 @@ class Status(StrEnum):
     ACTIVE = "active"
 
 
+DELIVERS = (Kind.CAMPAIGN, Kind.AD_SET, Kind.AD)  # the kinds that have a status
+
+# What is read back and compared with the plan before anything is switched on.
+VERIFY: dict[Kind, tuple[str, ...]] = {
+    Kind.CAMPAIGN: ("objective", "daily_budget_minor", "special_ad_category"),
+    Kind.AD_SET: ("campaign_id", "countries"),
+    Kind.AD: ("ad_set_id",),
+}
+
+
 @dataclass(frozen=True)
 class MetaObject:
     id: str
-    account_id: str
     kind: Kind
     name: str
     status: Status
-    daily_budget_minor: int | None = None
-    parent_id: str | None = None
+    details: Mapping[str, Any] = field(default_factory=dict)
 
 
 class MetaError(Exception): ...
@@ -42,19 +52,16 @@ class AccountRestricted(MetaError): ...
 
 
 class MetaClient(Protocol):
+    async def upload_image(self, account_id: str, image: bytes) -> str: ...
+
     async def create(
-        self,
-        account_id: str,
-        kind: Kind,
-        name: str,
-        daily_budget_minor: int | None = None,
-        parent_id: str | None = None,
-    ) -> MetaObject:
-        """Always creates PAUSED."""
+        self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]
+    ) -> str:
+        """Always creates PAUSED. Returns the new id."""
         ...
 
-    async def get(self, object_id: str) -> MetaObject: ...
+    async def get(self, kind: Kind, object_id: str) -> MetaObject: ...
 
-    async def find_by_name(self, account_id: str, name: str) -> list[MetaObject]: ...
+    async def find(self, account_id: str, kind: Kind, name: str) -> list[str]: ...
 
     async def set_status(self, object_id: str, status: Status) -> None: ...

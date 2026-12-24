@@ -57,7 +57,8 @@ async def summary(ctx: TenantContext, days: int) -> dict[str, Any]:
             "FROM decisions WHERE created_at > now() - interval '7 days' "
             "UNION ALL SELECT created_at, action, target, "
             "coalesce(after->>'reasons', 'Changed in Ads Manager'), NULL FROM audit_log "
-            "WHERE actor IN ('watchdog', 'meta') AND created_at > now() - interval '7 days' "
+            "WHERE actor IN ('watchdog', 'meta', 'launcher', 'reconciler') "
+            "AND action <> 'meta.write' AND created_at > now() - interval '7 days' "
             "ORDER BY at DESC LIMIT 50"
         )
     )

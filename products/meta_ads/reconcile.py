@@ -1,0 +1,57 @@
+"""Compare what should be in Meta with what is. Reports hand changes; never writes to Meta."""
+
+import json
+from uuid import UUID
+
+from sqlalchemy import text
+
+from core import audit
+from core.db import Sessions, tenant_session
+from products.meta_ads import sync
+
+
+async def reconcile(app: Sessions, tenant_id: UUID) -> None:
+    async with tenant_session(app, tenant_id) as session:
+        if not await session.scalar(text("SELECT 1 FROM launches WHERE status = 'live' LIMIT 1")):
+            return
+    await sync.sync(app, tenant_id)
+    async with tenant_session(app, tenant_id) as session:
+        rows = await session.execute(
+            text(
+                "SELECT d.id, d.kind, d.name, d.meta_id, d.spec, d.drift, o.name AS now_name, "
+                "o.status, o.effective_status, o.daily_budget FROM desired_objects d "
+                "JOIN launches l ON l.id = d.launch_id AND l.status = 'live' "
+                "LEFT JOIN ad_objects o ON o.meta_id = d.meta_id "
+                "WHERE d.kind IN ('campaign', 'ad_set', 'ad')"
+            )
+        )
+        for row in rows.all():
+            found: list[str] = []
+            if row.status is None or row.effective_status == "GONE":
+                found.append("it no longer exists")
+            else:
+                if row.status != "ACTIVE":
+                    found.append(f"it is {row.status.lower()}, not running")
+                if row.now_name != row.name:
+                    found.append("it was renamed")
+                budget = row.spec.get("daily_budget_minor")
+                if budget is not None and row.daily_budget != budget:
+                    found.append(f"its daily budget is {row.daily_budget}, not {budget}")
+            drift = found or None
+            if drift == row.drift:
+                continue
+            await session.execute(
+                text("UPDATE desired_objects SET drift = CAST(:d AS jsonb) WHERE id = :id"),
+                {"d": json.dumps(drift) if drift else None, "id": row.id},
+            )
+            what = f"Your {row.kind.replace('_', ' ')} no longer matches what was launched: "
+            again = "Your ads match what was launched again."
+            reasons = what + "; ".join(found) if found else again
+            await audit.record(
+                session,
+                tenant_id,
+                "reconciler",
+                "reconcile.drift" if found else "reconcile.ok",
+                row.meta_id,
+                after={"reasons": reasons},
+            )

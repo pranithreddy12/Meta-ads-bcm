@@ -82,10 +82,19 @@ async def sync(app: Sessions, tenant_id: UUID) -> None:
                 {"a": account_id},
             )
         }
+        # While a launch is being built or runs, the launcher and reconciler answer for it.
+        ours = set(
+            await session.scalars(
+                text(
+                    "SELECT d.meta_id FROM desired_objects d JOIN launches l "
+                    "ON l.id = d.launch_id WHERE l.status IN ('requested', 'live')"
+                )
+            )
+        )
         for o in objects:
             now = {"status": o.status, "daily_budget": o.daily_budget}
-            if o.id in known and known[o.id] != now:
-                # We write nothing to Meta, so every change was made by someone else.
+            if o.id in known and known[o.id] != now and o.id not in ours:
+                # Not from a launch of ours, so someone else made the change.
                 await audit.record(
                     session, tenant_id, "meta", "meta.changed", o.id, known[o.id], now
                 )

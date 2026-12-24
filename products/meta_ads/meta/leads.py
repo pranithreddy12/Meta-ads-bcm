@@ -66,6 +66,11 @@ class LiveLeads(Graph):
         return [str(lead["id"]) for lead in leads]
 
 
+def may_write_live(ad_account_id: str) -> bool:
+    """Writing needs the write flag on top of everything reading needs."""
+    return os.environ.get("META_LIVE_WRITE") == "1" and may_read_live(ad_account_id)
+
+
 def may_read_live(ad_account_id: str) -> bool:
     allowed = os.environ.get("META_LIVE_ALLOWED_AD_ACCOUNTS", "").split(",")
     return os.environ.get("META_LIVE_READ") == "1" and ad_account_id in allowed

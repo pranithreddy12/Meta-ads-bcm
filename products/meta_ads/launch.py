@@ -1,0 +1,455 @@
+"""Turn an approved plan into ads. Code only: create PAUSED, read back, compare, then activate.
+
+Every write asks the policy engine again, so a kill switch or a new mandate stops a launch
+half way. Nothing is created without first looking for it by its unique name, so a timeout or a
+crash never makes a second copy. The campaign is switched on last: until then nothing delivers.
+"""
+
+import asyncio
+import json
+import logging
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+from sqlalchemy import text
+
+from core import audit, brain, mandates, niche, policy, storage
+from core.contract import ActionKind, ProposedAction, TenantContext
+from core.db import Sessions, tenant_session
+from products.meta_ads import compliance, ingest, optimiser, sync
+from products.meta_ads.meta.client import (
+    DELIVERS,
+    VERIFY,
+    AccountRestricted,
+    Kind,
+    MetaClient,
+    MetaError,
+    RateLimited,
+    Status,
+)
+from products.meta_ads.meta.leads import may_read_live, may_write_live
+from products.meta_ads.meta.write import LiveMeta
+
+log = logging.getLogger(__name__)
+
+# Set by the process entry point, like ingest.simulated_source.
+simulated_writer: MetaClient | None = None
+
+
+class Blocked(Exception): ...
+
+
+class Mismatch(Exception): ...
+
+
+def action(row: Any, creatives: list[str]) -> ProposedAction:
+    """What the owner approves. Any change to it needs a new click."""
+    return ProposedAction(
+        name="launch",
+        kind=ActionKind.SPEND,
+        target=row["campaign_name"],
+        account_id=row["account_id"],
+        params={"creatives": creatives},
+        mandate_version=row["mandate_version"],
+        daily_budget_minor=row["daily_budget"],
+        offer=row["offer"],
+        locations=tuple(row["locations"]),
+    )
+
+
+async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: str) -> UUID:
+    """Write down what should exist. ValueError says why it cannot."""
+    plan: Any = await ctx.session.scalar(
+        text("SELECT content FROM ad_plans WHERE id = :id AND status = 'ready'"), {"id": plan_id}
+    )
+    if plan is None:
+        raise ValueError("that plan is not ready")
+    ads = (
+        await ctx.session.execute(
+            text(
+                "SELECT id, content, image_key FROM creatives "
+                "WHERE plan_id = :p AND verdict = 'pass' ORDER BY created_at, id"
+            ),
+            {"p": plan_id},
+        )
+    ).all()
+    if not ads:
+        raise ValueError("no ad in that plan passed the checks")
+    mandate = await mandates.latest(ctx)
+    if mandate is None:
+        raise ValueError("sign a mandate first")
+    if plan["offer"] not in mandate.offers:
+        raise ValueError("the mandate does not cover that offer")
+    countries = sorted(mandate.locations)
+    if not all(len(c) == 2 and c.isalpha() and c.isupper() for c in countries):
+        raise ValueError("mandate locations must be two-letter country codes")
+    conn = await ingest.connection(ctx)
+    needed = ("page_id", "ad_account_id", "consent_key", "consent_text")
+    if conn is None or not all(conn.ids.get(k) for k in needed):
+        raise ValueError("connect Meta, with the consent wording, first")
+    facts = await brain.confirmed_facts(ctx)
+    links = (str(facts.get(k, "")) for k in ("privacy_url", "booking_link"))
+    if not all(link.startswith("https://") for link in links):
+        raise ValueError("confirm https privacy_url and booking_link facts first")
+
+    launch_id = uuid4()
+    short = f"{str(ctx.tenant_id)[:8]}_{str(plan_id)[:8]}_{mandate.version}"
+
+    def named(kind: Kind) -> str:
+        return f"{short}_{kind.value}_{uuid4().hex}"
+
+    objects: list[tuple[Kind, str, dict[str, Any]]] = [
+        (
+            Kind.LEAD_FORM,
+            named(Kind.LEAD_FORM),
+            {
+                "questions": plan["form_questions"][:3],
+                "privacy_url": facts["privacy_url"],
+                "follow_up_url": facts["booking_link"],
+                "consent_key": conn.ids["consent_key"],
+                "consent_text": conn.ids["consent_text"],
+            },
+        ),
+        (
+            Kind.CAMPAIGN,
+            named(Kind.CAMPAIGN),
+            {
+                "objective": "leads",
+                "daily_budget_minor": daily_budget,
+                "special_ad_category": plan["special_ad_category"],
+            },
+        ),
+        (Kind.AD_SET, named(Kind.AD_SET), {"countries": countries}),
+    ]
+    for ad in ads:
+        content = {k: ad.content[k] for k in ("primary_text", "headline", "description")}
+        objects.append(
+            (Kind.CREATIVE, named(Kind.CREATIVE), {**content, "image_key": ad.image_key})
+        )
+        objects.append((Kind.AD, named(Kind.AD), {"creative_id_of": str(ad.id)}))
+
+    row = {
+        "campaign_name": objects[1][1],
+        "account_id": conn.ids["ad_account_id"],
+        "mandate_version": mandate.version,
+        "daily_budget": daily_budget,
+        "offer": plan["offer"],
+        "locations": countries,
+    }
+    digest = policy.action_hash(action(row, [str(a.id) for a in ads]))
+    await ctx.session.execute(
+        text(
+            "INSERT INTO launches (id, tenant_id, plan_id, account_id, campaign_name, offer, "
+            "locations, daily_budget, mandate_version, approved_hash, approved_by) VALUES "
+            "(:id, :t, :p, :account_id, :campaign_name, :offer, CAST(:loc AS jsonb), "
+            ":daily_budget, :mandate_version, :h, :u)"
+        ),
+        {
+            **row,
+            "loc": json.dumps(countries),
+            "id": launch_id,
+            "t": ctx.tenant_id,
+            "p": plan_id,
+            "h": digest,
+            "u": user,
+        },
+    )
+    for seq, (kind, name, spec) in enumerate(objects):
+        await ctx.session.execute(
+            text(
+                "INSERT INTO desired_objects (tenant_id, launch_id, seq, kind, name, spec) "
+                "VALUES (:t, :l, :s, :k, :n, CAST(:spec AS jsonb))"
+            ),
+            {
+                "t": ctx.tenant_id,
+                "l": launch_id,
+                "s": seq,
+                "k": kind.value,
+                "n": name,
+                "spec": json.dumps(spec),
+            },
+        )
+    await audit.record(
+        ctx.session, ctx.tenant_id, user, "launch.requested", str(launch_id), after=row
+    )
+    return launch_id
+
+
+def client_for(conn: ingest.Connection) -> MetaClient:
+    account = conn.ids["ad_account_id"]
+    if may_write_live(account):
+        return LiveMeta(conn.token, conn.ids["page_id"])
+    # A real account we may only read is never "launched" into the simulator.
+    if may_read_live(account) or simulated_writer is None:
+        raise ingest.NotAllowed("live writes are off for this ad account")
+    return simulated_writer
+
+
+class Run:
+    def __init__(
+        self, app: Sessions, tenant_id: UUID, launch: Mapping[str, Any], client: MetaClient
+    ) -> None:
+        self.app, self.tenant_id, self.launch, self.client = app, tenant_id, launch, client
+        self.account: str = launch["account_id"]
+        self.config = policy.load_config()
+        self.creatives: list[str] = []
+        self.objects: list[dict[str, Any]] = []
+
+    async def load(self) -> None:
+        async with tenant_session(self.app, self.tenant_id) as session:
+            ctx = TenantContext(self.tenant_id, session)
+            found = await session.execute(
+                text(
+                    "SELECT id, seq, kind, name, spec, meta_id FROM desired_objects "
+                    "WHERE launch_id = :l ORDER BY seq"
+                ),
+                {"l": self.launch["id"]},
+            )
+            self.objects = [dict(r._mapping) for r in found]
+            self.creatives = [
+                o["spec"]["creative_id_of"] for o in self.objects if o["kind"] == Kind.AD
+            ]
+            # A claim revoked since the ad was written takes the ad with it.
+            claims = await brain.approved_claims(ctx)
+            facts = await brain.confirmed_facts(ctx)
+            pack = await niche.latest(ctx, str(facts.get("niche_pack", "")))
+            support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
+            for creative_id in self.creatives:
+                content: Any = await session.scalar(
+                    text("SELECT content FROM creatives WHERE id = :id"), {"id": creative_id}
+                )
+                cited = content.pop("claim_ids")
+                content.pop("angle")
+                verdict, reasons = compliance.check(
+                    content,
+                    cited,
+                    claims,
+                    support,
+                    pack.banned_phrases if pack else [],
+                    compliance.load_rules(),
+                )
+                if verdict != "pass":
+                    raise Blocked(f"an ad no longer passes the checks: {'; '.join(reasons)}")
+
+    async def gate(self) -> None:
+        """Ask the policy engine, with what is true now, before every write."""
+        async with tenant_session(self.app, self.tenant_id) as session:
+            ctx = TenantContext(self.tenant_id, session)
+            snapshot = await optimiser.snapshot(ctx, datetime.now(UTC))
+            ours = self.meta_id(1)
+            committed = snapshot.committed
+            if committed is not None and ours:  # not counted twice when resuming
+                committed = {k: v for k, v in committed.items() if k != ours}
+            snapshot = replace(
+                snapshot,
+                committed=committed,
+                launching=True,
+                approved_hash=self.launch["approved_hash"],
+            )
+            verdict = await policy.decide(
+                ctx, action(self.launch, self.creatives), snapshot, self.config
+            )
+        if isinstance(verdict, policy.Denied):
+            raise Blocked(", ".join(verdict.reasons))
+        await asyncio.sleep(self.config.write_pace_seconds)
+
+    async def wrote(self, target: str, what: str) -> None:
+        async with tenant_session(self.app, self.tenant_id) as session:
+            await audit.record(
+                session, self.tenant_id, "launcher", "meta.write", target, after={"did": what}
+            )
+            # A write that worked breaks a run of errors.
+            await session.execute(
+                text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE external_id = :a"),
+                {"a": self.account},
+            )
+
+    def meta_id(self, seq: int) -> str | None:
+        return next((o["meta_id"] for o in self.objects if o["seq"] == seq), None)
+
+    def spec(self, obj: dict[str, Any]) -> dict[str, Any]:
+        """The stored spec with the ids of the objects it hangs from."""
+        spec = dict(obj["spec"])
+        if obj["kind"] == Kind.AD_SET:
+            spec["campaign_id"] = self.meta_id(1)
+        elif obj["kind"] == Kind.CREATIVE:
+            spec["form_id"] = self.meta_id(0)
+        elif obj["kind"] == Kind.AD:
+            spec["ad_set_id"] = self.meta_id(2)
+            spec["creative_id"] = self.meta_id(obj["seq"] - 1)
+        return spec
+
+    async def ensure(self, obj: dict[str, Any]) -> None:
+        if obj["meta_id"]:
+            return
+        kind = Kind(obj["kind"])
+        found = await self.client.find(self.account, kind, obj["name"])
+        if len(found) > 1:
+            raise Mismatch(f"more than one {kind} is named {obj['name']}")
+        if found:
+            meta_id = found[0]
+        else:
+            spec = self.spec(obj)
+            if kind is Kind.CREATIVE:
+                await self.gate()
+                image = await storage.store().get(spec.pop("image_key"))
+                spec["image_hash"] = await self.client.upload_image(self.account, image)
+                await self.wrote(obj["name"], "image")
+            await self.gate()
+            meta_id = await self.client.create(self.account, kind, obj["name"], spec)
+            await self.wrote(meta_id, f"create {kind}")
+        async with tenant_session(self.app, self.tenant_id) as session:
+            await session.execute(
+                text("UPDATE desired_objects SET meta_id = :m WHERE id = :id"),
+                {"m": meta_id, "id": obj["id"]},
+            )
+        obj["meta_id"] = meta_id
+
+    async def verify(self) -> None:
+        for obj in self.objects:
+            kind = Kind(obj["kind"])
+            read = await self.client.get(kind, obj["meta_id"])
+            spec = self.spec(obj)
+            wrong = [k for k in VERIFY.get(kind, ()) if read.details.get(k) != spec[k]]
+            if read.name != obj["name"]:
+                wrong.append("name")
+            if wrong:
+                raise Mismatch(f"{kind} {read.id} differs from the plan in: {', '.join(wrong)}")
+
+    async def activate(self) -> None:
+        # Ads, then the ad set, then the campaign: nothing delivers until the last step.
+        for obj in sorted(
+            (o for o in self.objects if o["kind"] in DELIVERS),
+            key=lambda o: (Kind.AD, Kind.AD_SET, Kind.CAMPAIGN).index(Kind(o["kind"])),
+        ):
+            kind = Kind(obj["kind"])
+            if (await self.client.get(kind, obj["meta_id"])).status is Status.ACTIVE:
+                continue
+            await self.gate()
+            await self.client.set_status(obj["meta_id"], Status.ACTIVE)
+            await self.wrote(obj["meta_id"], "activate")
+            if (await self.client.get(kind, obj["meta_id"])).status is not Status.ACTIVE:
+                raise Mismatch(f"{kind} {obj['meta_id']} did not switch on")
+
+
+async def _finish(
+    app: Sessions, tenant_id: UUID, launch_id: UUID, status: str, error: str | None
+) -> None:
+    async with tenant_session(app, tenant_id) as session:
+        await session.execute(
+            text("UPDATE launches SET status = :s, error = :e WHERE id = :id"),
+            {"s": status, "e": error, "id": launch_id},
+        )
+        await audit.record(
+            session,
+            tenant_id,
+            "launcher",
+            f"launch.{status}",
+            str(launch_id),
+            after={"reasons": error or "Your new ads are live."},
+        )
+
+
+async def _count_error(app: Sessions, tenant_id: UUID, account: str, to: int | None = None) -> int:
+    async with tenant_session(app, tenant_id) as session:
+        return int(
+            await session.scalar(
+                text(
+                    "UPDATE ad_accounts SET consecutive_errors = "
+                    "coalesce(CAST(:to AS int), consecutive_errors + 1) "
+                    "WHERE external_id = :a RETURNING consecutive_errors"
+                ),
+                {"to": to, "a": account},
+            )
+            or 0
+        )
+
+
+async def run(app: Sessions, tenant_id: UUID) -> None:
+    """Take one launch. It stays 'requested' until it is live or stopped, so a crash resumes."""
+    async with tenant_session(app, tenant_id) as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT * FROM launches WHERE status = 'requested' AND not_before <= now() "
+                    "ORDER BY created_at LIMIT 1"
+                )
+            )
+        ).first()
+    if row is None:
+        return
+    launch = dict(row._mapping)
+    account = launch["account_id"]
+    # One write queue per ad account: the lock lasts as long as this transaction.
+    async with app() as lock, lock.begin():
+        if not await lock.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:a, 2))"), {"a": account}
+        ):
+            return
+        try:
+            async with tenant_session(app, tenant_id) as session:
+                conn = await ingest.connection(TenantContext(tenant_id, session))
+            if conn is None or conn.ids.get("ad_account_id") != account:
+                raise Blocked("the ad account is no longer connected")
+            work = Run(app, tenant_id, launch, client_for(conn))
+            await sync.sync(app, tenant_id)  # caps and account health are judged on fresh data
+            await work.load()
+            for obj in work.objects:
+                await work.ensure(obj)
+            await work.verify()
+            await work.activate()
+        except Blocked as error:
+            await _finish(app, tenant_id, launch["id"], "blocked", str(error))
+        except Mismatch as error:
+            log.error("launch stopped for tenant %s: %s", tenant_id, error)
+            await _finish(app, tenant_id, launch["id"], "mismatch", str(error))
+        except AccountRestricted:
+            log.error("ad account of tenant %s is restricted: writes frozen", tenant_id)
+            await _count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
+            await _finish(app, tenant_id, launch["id"], "blocked", "the ad account is restricted")
+        except (MetaError, httpx.HTTPError) as error:
+            errors = await _count_error(app, tenant_id, account)
+            if errors >= policy.load_config().max_consecutive_errors:
+                log.error("write queue stopped for tenant %s: %s", tenant_id, error)
+                await _finish(app, tenant_id, launch["id"], "failed", str(error))
+                return
+            wait = timedelta(minutes=15 if isinstance(error, RateLimited) else 1)
+            log.warning("launch will retry for tenant %s: %s", tenant_id, error)
+            async with tenant_session(app, tenant_id) as session:
+                await session.execute(
+                    text("UPDATE launches SET not_before = :t, error = :e WHERE id = :id"),
+                    {"t": datetime.now(UTC) + wait, "e": str(error), "id": launch["id"]},
+                )
+        except Exception:
+            log.exception("launch failed for tenant %s", tenant_id)
+            await _finish(
+                app, tenant_id, launch["id"], "failed", "something went wrong on our side"
+            )
+        else:
+            await _count_error(app, tenant_id, account, 0)
+            await _finish(app, tenant_id, launch["id"], "live", None)
+
+
+async def retry(ctx: TenantContext, launch_id: UUID, user: str) -> bool:
+    """The owner looked at a stopped launch and says go again. Restarts the write queue."""
+    account = await ctx.session.scalar(
+        text(
+            "UPDATE launches SET status = 'requested', error = NULL, not_before = now() "
+            "WHERE id = :id AND status IN ('blocked', 'mismatch', 'failed') AND NOT EXISTS "
+            "(SELECT FROM launches o WHERE o.plan_id = launches.plan_id AND o.id <> :id "
+            "AND o.status IN ('requested', 'live')) RETURNING account_id"
+        ),
+        {"id": launch_id},
+    )
+    if account is None:
+        return False
+    await ctx.session.execute(
+        text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE external_id = :a"),
+        {"a": account},
+    )
+    await audit.record(ctx.session, ctx.tenant_id, user, "launch.retry", str(launch_id))
+    return True

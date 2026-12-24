@@ -4,7 +4,7 @@ from pathlib import Path
 
 from core.contract import Action, CheckResult, EventHandler, Health, JobSpec, TenantContext
 from core.registry import load_manifest
-from products.meta_ads import generate, ingest, optimiser, sync
+from products.meta_ads import generate, ingest, launch, optimiser, reconcile, sync
 from products.meta_ads.settings import Settings
 
 
@@ -21,6 +21,8 @@ class MetaAds:
             JobSpec("insights", timedelta(hours=3), sync.sync),
             JobSpec("optimise", timedelta(days=1), optimiser.optimise),
             JobSpec("generate", timedelta(seconds=15), generate.run),
+            JobSpec("launch", timedelta(seconds=15), launch.run),
+            JobSpec("reconcile", timedelta(minutes=15), reconcile.reconcile),
         ]
 
     def consumers(self) -> Mapping[str, EventHandler]:
