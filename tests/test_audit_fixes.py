@@ -1,0 +1,55 @@
+"""One test per gap found in the audit of phases 7 to 9."""
+
+# ruff: noqa: F811 - pytest fixtures are imported and then named as parameters
+
+from datetime import date
+from uuid import UUID
+
+from sqlalchemy import text
+
+from core import billing
+from core.db import Sessions
+
+
+async def invoices(sessions: dict[str, Sessions]) -> list[tuple[str, date]]:
+    async with sessions["admin"]() as session:
+        found = await session.execute(text("SELECT item, due FROM invoices ORDER BY due, item"))
+        return [(r.item, r.due) for r in found if r.item != "setup"]
+
+
+async def test_cancelled_months_are_never_billed(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    console, tenant = sessions["console"], tenants[0]
+    await billing.set_plan(console, tenant, "growth", "op", date(2026, 1, 1))
+    await billing.set_plan(console, tenant, None, "op", date(2026, 1, 15))
+    await billing.set_plan(console, tenant, "growth", "client", date(2026, 7, 2))
+    await billing.invoice_due(console, date(2026, 8, 3))
+    assert await invoices(sessions) == [
+        ("month 1", date(2026, 1, 1)),
+        ("month 2", date(2026, 7, 2)),
+        ("month 3", date(2026, 8, 2)),
+    ]
+
+
+async def test_resubscribing_inside_a_paid_month_is_not_billed_twice(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    console, tenant = sessions["console"], tenants[0]
+    await billing.set_plan(console, tenant, "growth", "op", date(2026, 1, 1))
+    await billing.set_plan(console, tenant, None, "op", date(2026, 1, 10))
+    await billing.set_plan(console, tenant, "growth", "client", date(2026, 1, 20))
+    await billing.invoice_due(console, date(2026, 2, 2))
+    assert await invoices(sessions) == [
+        ("month 1", date(2026, 1, 1)),
+        ("month 2", date(2026, 2, 1)),
+    ]
+
+
+async def test_a_month_that_started_on_the_31st_is_billed_on_time(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    console, tenant = sessions["console"], tenants[0]
+    await billing.set_plan(console, tenant, "growth", "op", date(2027, 1, 31))
+    await billing.invoice_due(console, date(2027, 2, 28))
+    assert [item for item, _ in await invoices(sessions)] == ["month 1", "month 2"]
