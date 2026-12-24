@@ -16,3 +16,6 @@ def upgrade() -> None:
     op.execute("CREATE POLICY console ON memberships FOR SELECT TO platform_console USING (true)")
     # A client who reconnects lets go of the old Page and ad account.
     op.execute("GRANT DELETE ON webhook_routes TO platform_console")
+    # The operator's product switches.
+    op.execute("GRANT SELECT (product_key, status) ON product_installs TO platform_console")
+    op.execute("GRANT UPDATE (status) ON product_installs TO platform_console")

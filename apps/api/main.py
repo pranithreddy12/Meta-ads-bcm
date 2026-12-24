@@ -29,6 +29,7 @@ from core import (
     email,
     killswitch,
     mandates,
+    niche,
     redact,
     registry,
     storage,
@@ -424,6 +425,36 @@ async def creative_image(creative_id: UUID, m: Member = MEMBER) -> Response:
     if not key:
         raise HTTPException(404, "not found")
     return Response(await storage.store().get(key), media_type="image/png")
+
+
+async def _question_pack(m: Member) -> tuple[niche.NichePack, dict[str, Any]]:
+    facts = await brain.confirmed_facts(m.ctx)
+    pack = await niche.latest(m.ctx, str(facts.get("niche_pack", "")))
+    if pack is None:
+        raise HTTPException(409, "choose an industry pack first")
+    return pack, facts
+
+
+@app.get("/tenants/{tenant_id}/meta-ads/lead-questions")
+async def lead_questions(m: Member = MEMBER) -> dict[str, Any]:
+    pack, facts = await _question_pack(m)
+    return {
+        "available": [{"key": q.key, "label": q.label} for q in pack.form_questions],
+        "chosen": [q.key for q in launch.asked(pack, facts)],
+    }
+
+
+class Questions(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=3)
+
+
+@app.put("/tenants/{tenant_id}/meta-ads/lead-questions", status_code=204)
+async def choose_questions(body: Questions, m: Member = OWNER) -> None:
+    pack, _ = await _question_pack(m)
+    offered = {q.key for q in pack.form_questions}
+    if len(set(body.keys)) != len(body.keys) or not offered.issuperset(body.keys):
+        raise HTTPException(422, "pick up to three different questions from the list")
+    await put_fact("lead_questions", Fact(value=body.keys), m)
 
 
 class NewLaunch(BaseModel):

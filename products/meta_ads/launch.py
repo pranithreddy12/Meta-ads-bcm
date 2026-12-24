@@ -66,6 +66,15 @@ def wording(ads: Sequence[Mapping[str, Any]], questions: Sequence[Mapping[str, A
     return " . ".join(parts + [str(q["label"]) for q in questions])
 
 
+def asked(pack: niche.NichePack, facts: dict[str, Any]) -> list[niche.Question]:
+    """The questions the client chose from their industry pack, or its first three."""
+    offered = {q.key: q for q in pack.form_questions}
+    chosen = facts.get("lead_questions")
+    keys = chosen if isinstance(chosen, list) else []
+    picked = [offered[k] for k in keys if isinstance(k, str) and k in offered]
+    return picked[:3] or pack.form_questions[:3]
+
+
 async def request(
     ctx: TenantContext,
     plan_id: UUID,
@@ -113,7 +122,7 @@ async def request(
         raise ValueError("choose a niche pack first: its questions make the lead form")
 
     rules = compliance.load_rules()
-    questions = [q.model_dump() for q in pack.form_questions[:3]]
+    questions = [q.model_dump() for q in asked(pack, facts)]
     support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
     wrong = compliance.check_form(
         questions, conn.ids["consent_text"], pack.banned_phrases, support, rules

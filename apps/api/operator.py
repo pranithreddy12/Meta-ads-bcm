@@ -11,7 +11,7 @@ from sqlalchemy import text
 from apps.api.deps import Deletion, erase, get_console, get_sessions, operator_user
 from apps.set_mode import set_mode
 from core import billing, killswitch
-from core.db import Sessions
+from core.db import Sessions, tenant_session
 from products.meta_ads import ingest
 
 router = APIRouter(prefix="/operator", dependencies=[Depends(operator_user)])
@@ -41,7 +41,14 @@ CLIENTS = text(
     "AND i.status = 'due')::bigint AS due_minor, "
     "(SELECT coalesce(json_agg(json_build_object('id', i.id, 'item', i.item, "
     "'amount_minor', i.amount_minor, 'due', i.due) ORDER BY i.due), '[]') "
-    "FROM invoices i WHERE i.tenant_id = t.id AND i.status = 'due') AS unpaid "
+    "FROM invoices i WHERE i.tenant_id = t.id AND i.status = 'due') AS unpaid, "
+    # Billing is in US dollars. Only AI cost is taken off: message cost and support hours
+    # are not tracked.
+    "((SELECT coalesce(sum(amount_minor), 0) FROM invoices i WHERE i.tenant_id = t.id "
+    "AND i.status = 'paid') - (SELECT coalesce(sum(coalesce(actual, reserved)), 0) / 10000 "
+    "FROM llm_usage u WHERE u.tenant_id = t.id))::bigint AS margin_usd_minor, "
+    "(SELECT coalesce(json_object_agg(p.product_key, p.status), '{}') FROM product_installs p "
+    "WHERE p.tenant_id = t.id) AS products "
     "FROM tenants t ORDER BY t.name"
 )
 
@@ -145,4 +152,42 @@ async def delete_business(
 ) -> None:
     """For a deletion request. The same steps as the owner's own delete."""
     await erase(sessions, tenant_id, body)
+
+
+@router.get("/tenants/{tenant_id}/decisions")
+async def decisions(
+    tenant_id: UUID, console: Sessions = Depends(get_console)
+) -> list[dict[str, Any]]:
+    """What the optimiser decided for a client in the last two weeks, newest first."""
+    query = text(
+        "SELECT created_at, rule, target, reason, mode FROM decisions WHERE tenant_id = :t "
+        "AND created_at > now() - interval '14 days' ORDER BY created_at DESC LIMIT 100"
+    )
+    async with console() as session:
+        return [dict(r._mapping) for r in await session.execute(query, {"t": tenant_id})]
+
+
+class ProductSwitch(BaseModel):
+    on: bool
+
+
+@router.put("/tenants/{tenant_id}/products/{product_key}", status_code=204)
+async def product_switch(
+    tenant_id: UUID,
+    product_key: str,
+    body: ProductSwitch,
+    console: Sessions = Depends(get_console),
+) -> None:
+    """Off stops the product's jobs and events for that client, and they cannot turn it back
+    on. Ads already running keep running: use the stop switch for those."""
+    async with tenant_session(console, tenant_id) as session:
+        found = await session.scalar(
+            text(
+                "UPDATE product_installs SET status = :s "
+                "WHERE tenant_id = :t AND product_key = :k RETURNING 1"
+            ),
+            {"s": "installed" if body.on else "off", "t": tenant_id, "k": product_key},
+        )
+    if not found:
+        raise HTTPException(404, "not found")
 

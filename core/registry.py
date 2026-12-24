@@ -36,7 +36,8 @@ async def install(sessions: Sessions, tenant_id: UUID, product: Product) -> None
             text(
                 "INSERT INTO product_installs (tenant_id, product_key, version) "
                 "VALUES (:t, :k, :v) ON CONFLICT (tenant_id, product_key) "
-                "DO UPDATE SET version = :v, status = 'installed'"
+                "DO UPDATE SET version = :v, status = CASE WHEN product_installs.status = 'off' "
+                "THEN 'off' ELSE 'installed' END"  # only the operator turns it back on
             ),
             {"t": tenant_id, "k": product.manifest.key, "v": product.manifest.version},
         )

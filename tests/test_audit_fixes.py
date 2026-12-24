@@ -184,3 +184,64 @@ async def test_an_abandoned_facebook_login_is_forgotten(
         await session.execute(text(old))
     await job.run(sessions["app"], tenant)
     assert await held() == 0
+
+
+async def test_the_client_chooses_the_lead_form_questions(
+    world: World, client: AsyncClient
+) -> None:
+    await world.sql(
+        "INSERT INTO memberships (tenant_id, clerk_user_id, role) VALUES (:t, 'alice', 'owner')"
+    )
+    path = f"/tenants/{world.tenant}/meta-ads/lead-questions"
+    first = (await client.get(path, headers=auth("alice"))).json()
+    keys = [q["key"] for q in first["available"]]
+    assert first["chosen"] == keys[:3] and len(keys) >= 3
+    want = [keys[2], keys[0]]
+    reply = await client.put(path, json={"keys": want}, headers=auth("alice"))
+    assert reply.status_code == 204, reply.text
+    for bad in ([], [*keys, "x"], ["nope"], [keys[0], keys[0]]):
+        reply = await client.put(path, json={"keys": bad}, headers=auth("alice"))
+        assert reply.status_code == 422, bad
+    await world.sign()
+    await world.launched()
+    [(form,)] = await world.sql("SELECT spec FROM desired_objects WHERE kind = 'lead_form'")
+    assert [q["key"] for q in form["questions"]] == want
+
+
+async def test_the_operator_sees_margin_and_decisions_to_review(
+    client: AsyncClient, console_api: None, sessions: dict[str, Sessions]
+) -> None:
+    tenant = await make_tenant(client, "alice", "Mine")
+    async with sessions["admin"]() as session, session.begin():
+        for statement in (
+            "INSERT INTO invoices (tenant_id, item, amount_minor, currency, due, status) "
+            "VALUES (:t, 'setup', 100000, 'USD', now(), 'paid')",
+            "INSERT INTO llm_usage (tenant_id, purpose, model, reserved, actual) "
+            "VALUES (:t, 'x', 'm', 3000000, 2500000)",
+            "INSERT INTO decisions (tenant_id, rule, target, day, inputs, reason, mode) "
+            "VALUES (:t, 'dead_ad', '201', now(), '{}', 'No leads', 'shadow')",
+        ):
+            await session.execute(text(statement), {"t": tenant})
+    [row] = (await client.get("/operator/clients", headers=auth("op"))).json()
+    assert row["margin_usd_minor"] == 100000 - 250
+    reply = await client.get(f"/operator/tenants/{tenant}/decisions", headers=auth("op"))
+    assert [(d["rule"], d["reason"]) for d in reply.json()] == [("dead_ad", "No leads")]
+
+
+async def test_a_product_the_operator_switched_off_stays_off(
+    client: AsyncClient, console_api: None, sessions: dict[str, Sessions]
+) -> None:
+    tenant = await make_tenant(client, "alice", "Mine")
+    install_path = f"/tenants/{tenant}/products/meta_ads"
+    await client.post(install_path, headers=auth("alice"))
+    path = f"/operator/tenants/{tenant}/products/meta_ads"
+
+    async def status() -> str:
+        [row] = (await client.get("/operator/clients", headers=auth("op"))).json()
+        return str(row["products"]["meta_ads"])
+
+    assert (await client.put(path, json={"on": False}, headers=auth("op"))).status_code == 204
+    await client.post(install_path, headers=auth("alice"))  # the client cannot undo it
+    assert await status() == "off"
+    assert (await client.put(path, json={"on": True}, headers=auth("op"))).status_code == 204
+    assert await status() == "installed"
