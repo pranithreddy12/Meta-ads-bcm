@@ -3,6 +3,7 @@
 # ruff: noqa: F811 - pytest fixtures are imported and then named as parameters
 
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -11,9 +12,11 @@ from sqlalchemy import text
 
 from apps.api import deps
 from apps.api.main import app
+from apps.watchdog import pause
 from core import billing
 from core.db import Sessions
-from tests.test_api import auth, client, make_tenant
+from tests.test_api import auth, client, make_tenant  # noqa: F401 - fixture
+from tests.test_launch import World, world  # noqa: F401 - fixture
 
 
 async def invoices(sessions: dict[str, Sessions]) -> list[tuple[str, date]]:
@@ -76,3 +79,41 @@ async def test_a_returning_client_finds_their_own_businesses(
     assert [(t["id"], t["name"]) for t in reply.json()] == [(mine, "Mine")]
     assert (await client.get("/tenants", headers=auth("carol"))).json() == []
     assert (await client.get("/tenants")).status_code == 401
+
+
+async def delete(client: AsyncClient, path: str, user: str, **body: object) -> int:
+    reply = await client.request("DELETE", path, json=body, headers=auth(user))
+    return reply.status_code
+
+
+async def test_the_operator_can_delete_a_business(
+    client: AsyncClient, console_api: None, sessions: dict[str, Sessions], files: Any
+) -> None:
+    tenant = await make_tenant(client, "alice", "Mine")
+    files.files[f"{tenant}/logo/x"] = b"x"
+    path = f"/operator/tenants/{tenant}"
+    assert await delete(client, path, "alice", confirm_name="Mine") == 404
+    assert await delete(client, path, "op", confirm_name="Other") == 409
+    assert await delete(client, path, "op", confirm_name="Mine") == 204
+    assert not files.files
+    async with sessions["admin"]() as session:
+        assert await session.scalar(text("SELECT count(*) FROM tenants")) == 0
+        assert await session.scalar(text("SELECT count(*) FROM deletion_log")) >= 1
+
+
+async def test_deleting_never_leaves_our_ads_running_unwatched(
+    world: World, client: AsyncClient, console_api: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.sql(
+        "INSERT INTO memberships (tenant_id, clerk_user_id, role) VALUES (:t, 'alice', 'owner')"
+    )
+    [(name,)] = await world.sql("SELECT name FROM tenants WHERE id = :t")
+    await world.sign()
+    await world.launched()
+    await world.run(3)
+    assert world.delivering()
+    path = f"/tenants/{world.tenant}"
+    monkeypatch.setattr(pause, "simulated", None)  # Meta cannot confirm anything
+    assert await delete(client, path, "alice", confirm_name=name) == 409
+    monkeypatch.setattr(pause, "simulated", world.account)
+    assert await delete(client, path, "alice", confirm_name=name) == 204

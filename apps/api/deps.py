@@ -8,10 +8,12 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from apps.api.auth import current_user
-from core import tenancy
+from apps.watchdog import pause
+from core import storage, tenancy
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
 
@@ -67,3 +69,31 @@ def operator_user(user: str = Depends(current_user)) -> str:
     if user not in os.environ.get("OPERATOR_USER_IDS", "").split(","):
         raise HTTPException(404, "not found")
     return user
+
+
+class Deletion(BaseModel):
+    confirm_name: str
+    ads_checked: bool = False  # "I looked in Ads Manager and nothing of ours is running"
+
+
+async def erase(sessions: Sessions, tenant_id: UUID, body: Deletion) -> None:
+    """Delete a business and everything of it. With its token gone nothing could watch or stop
+    its ads, so ads we launched must be confirmed paused first."""
+    async with tenant_session(sessions, tenant_id) as session:
+        name = await session.scalar(text("SELECT name FROM tenants"))
+        launched = await session.scalar(text("SELECT 1 FROM launches LIMIT 1"))
+    if name is None:
+        raise HTTPException(404, "not found")
+    if body.confirm_name != name:
+        raise HTTPException(409, "name does not match")
+    if launched and not body.ads_checked:
+        if await pause.pause_ads(sessions, tenant_id) != "paused":
+            raise HTTPException(
+                409,
+                "could not confirm the ads are paused; pause them in Ads Manager, then confirm",
+            )
+    # Files first: if this fails nothing else is deleted and it can be tried again.
+    await storage.store().delete_prefix(f"{tenant_id}/")
+    async with tenant_session(sessions, tenant_id) as session:
+        await tenancy.delete_tenant(session, tenant_id)
+

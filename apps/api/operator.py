@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from apps.api.deps import get_console, get_sessions, operator_user
+from apps.api.deps import Deletion, erase, get_console, get_sessions, operator_user
 from apps.set_mode import set_mode
 from core import billing, killswitch
 from core.db import Sessions
@@ -137,4 +137,12 @@ async def data_deleted(code: str, console: Sessions = Depends(get_console)) -> N
         )
     if not found:
         raise HTTPException(404, "not found")
+
+
+@router.delete("/tenants/{tenant_id}", status_code=204)
+async def delete_business(
+    tenant_id: UUID, body: Deletion, sessions: Sessions = Depends(get_sessions)
+) -> None:
+    """For a deletion request. The same steps as the owner's own delete."""
+    await erase(sessions, tenant_id, body)
 

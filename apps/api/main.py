@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from apps.api import onboarding, operator
 from apps.api.auth import current_user
-from apps.api.deps import MEMBER, OWNER, Member, get_console, get_sessions, rows
+from apps.api.deps import MEMBER, OWNER, Deletion, Member, erase, get_console, get_sessions, rows
 from apps.watchdog import pause
 from core import (
     ai,
@@ -120,17 +120,11 @@ async def get_tenant(m: Member = MEMBER) -> dict[str, Any]:
     return row
 
 
-class Deletion(BaseModel):
-    confirm_name: str
-
-
 @app.delete("/tenants/{tenant_id}", status_code=204)
-async def delete_tenant(body: Deletion, m: Member = OWNER) -> None:
-    if body.confirm_name != await m.ctx.session.scalar(text("SELECT name FROM tenants")):
-        raise HTTPException(409, "name does not match")
-    # Files first: if this fails nothing else is deleted and the owner can retry.
-    await storage.store().delete_prefix(f"{m.ctx.tenant_id}/")
-    await tenancy.delete_tenant(m.ctx.session, m.ctx.tenant_id)
+async def delete_tenant(
+    body: Deletion, m: Member = OWNER, sessions: Sessions = Depends(get_sessions)
+) -> None:
+    await erase(sessions, m.ctx.tenant_id, body)
 
 
 class Fact(BaseModel):
