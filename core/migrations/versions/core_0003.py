@@ -28,7 +28,9 @@ def upgrade() -> None:
         "USING (id = nullif(current_setting('app.tenant_id', true), '')::uuid)"
     )
     # The scheduler needs to know which tenants run which product, and nothing else.
-    op.execute("GRANT SELECT (tenant_id, product_key, status) ON product_installs TO platform_relay")
+    op.execute(
+        "GRANT SELECT (tenant_id, product_key, status) ON product_installs TO platform_relay"
+    )
     op.execute("CREATE POLICY relay ON product_installs FOR SELECT TO platform_relay USING (true)")
 
     table(
