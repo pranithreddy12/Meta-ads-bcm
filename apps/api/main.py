@@ -568,11 +568,12 @@ async def data_deletion(
         if len(body) > 10_000:
             raise HTTPException(413, "too large")
     form = parse_qs(body.decode("ascii", "replace"))
-    user_id = webhook.deletion_user(secret, form.get("signed_request", [""])[0])
+    request = form.get("signed_request", [""])[0]
+    user_id = webhook.deletion_user(secret, request)
     if user_id is None:
         raise HTTPException(401, "bad signature")
     # The same request always gets the same code, so a replay changes nothing.
-    code = hmac.new(secret.encode(), bytes(body), hashlib.sha256).hexdigest()[:32]
+    code = hmac.new(secret.encode(), request.encode(), hashlib.sha256).hexdigest()[:32]
     async with sessions() as session, session.begin():
         new = await session.scalar(
             text(
