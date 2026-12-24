@@ -30,7 +30,6 @@ class Angle(BaseModel):
 class Plan(BaseModel):
     offer: str
     angles: list[Angle]
-    form_questions: list[str]
     special_ad_category: Literal["NONE", "EMPLOYMENT"]
 
 
@@ -65,8 +64,8 @@ COMMON = (
 STRATEGIST = (
     f"You plan lead generation ads for a small business. {COMMON} Choose the offer from "
     "`allowed_offers`, word for word. Give one distinct idea for each of the angles you use, "
-    "drawn from `angles`, and two or three short questions for the lead form. The category is "
-    "EMPLOYMENT only if the ads recruit staff. Budgets are decided elsewhere."
+    "drawn from `angles`. The category is EMPLOYMENT only if the ads recruit staff. The lead "
+    "form and budgets are decided elsewhere."
 )
 CREATIVE = (
     f"You write Meta feed ads that a business owner would publish unedited. {COMMON} Write "

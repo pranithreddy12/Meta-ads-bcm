@@ -10,3 +10,17 @@ banned_phrases: [guaranteed, guarantee, risk free, risk-free, no-brainer]
 # Words that need an approved claim behind them.
 claim_words: [best, "#1", number one, leading, only, fastest, cheapest, trusted by, award, proven, free]
 min_contrast: 4.5
+# A lead form may not ask for any of these (Meta's personal attributes and sensitive data).
+sensitive_questions:
+  [religion, race, ethnicity, health, medical, disability, diagnosis, age, date of birth,
+   gender, sexual, marital, criminal, income, salary, bank, credit card, passport,
+   tax file number, licence number, political]
+# Special ad category, by rule. These mean recruitment.
+employment_phrases:
+  [we're hiring, we are hiring, now hiring, job vacancy, job opening, apply for this role,
+   apply for the role, join our team]
+# These might mean recruitment, credit, housing or another special category: a person decides.
+category_unsure_words:
+  [job, jobs, hiring, hire, recruit, recruiting, recruitment, career, careers, vacancy, salary,
+   wage, per hour, team member, join, role, loan, loans, finance, credit, mortgage, insurance,
+   rent, housing, property, accommodation, election, vote, gambling, betting]

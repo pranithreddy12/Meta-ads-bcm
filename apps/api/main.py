@@ -453,13 +453,19 @@ async def creative_image(creative_id: UUID, m: Member = MEMBER) -> Response:
 class NewLaunch(BaseModel):
     plan_id: UUID
     daily_budget_minor: int = Field(gt=0, le=100_000_000)
+    # Only used when the rules cannot tell; the refusal says so.
+    special_ad_category: Literal["NONE", "EMPLOYMENT"] | None = None
 
 
 @app.post("/tenants/{tenant_id}/meta-ads/launches", status_code=202)
 async def request_launch(body: NewLaunch, m: Member = OWNER) -> dict[str, UUID]:
     """The owner's click is the approval. The amount is theirs; no model chooses it."""
     try:
-        return {"id": await launch.request(m.ctx, body.plan_id, body.daily_budget_minor, m.user)}
+        return {
+            "id": await launch.request(
+                m.ctx, body.plan_id, body.daily_budget_minor, m.user, body.special_ad_category
+            )
+        }
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     except IntegrityError as error:

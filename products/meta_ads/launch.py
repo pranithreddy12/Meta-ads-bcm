@@ -8,7 +8,7 @@ crash never makes a second copy. The campaign is switched on last: until then no
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -61,8 +61,21 @@ def action(row: Any, creatives: list[str]) -> ProposedAction:
     )
 
 
-async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: str) -> UUID:
-    """Write down what should exist. ValueError says why it cannot."""
+def wording(ads: Sequence[Mapping[str, Any]], questions: Sequence[Mapping[str, Any]]) -> str:
+    """Everything a reader of the ads and the form would see, for the category rules."""
+    parts = [str(v) for ad in ads for k, v in ad.items() if k not in ("claim_ids", "angle")]
+    return " . ".join(parts + [str(q["label"]) for q in questions])
+
+
+async def request(
+    ctx: TenantContext,
+    plan_id: UUID,
+    daily_budget: int,
+    user: str,
+    answer: str | None = None,
+) -> UUID:
+    """Write down what should exist. ValueError says why it cannot. `answer` is the owner's
+    decision on the special ad category, used only when the rules are not sure."""
     plan: Any = await ctx.session.scalar(
         text("SELECT content FROM ad_plans WHERE id = :id AND status = 'ready'"), {"id": plan_id}
     )
@@ -100,6 +113,23 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
     if pack is None:
         raise ValueError("choose a niche pack first: its questions make the lead form")
 
+    rules = compliance.load_rules()
+    questions = [q.model_dump() for q in pack.form_questions[:3]]
+    support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
+    wrong = compliance.check_form(
+        questions, conn.ids["consent_text"], pack.banned_phrases, support, rules
+    )
+    if wrong:
+        raise ValueError(f"the lead form does not pass the checks: {'; '.join(wrong)}")
+    decided, doubt = compliance.category(
+        wording([a.content for a in ads], questions), plan["special_ad_category"], rules
+    )
+    by = "rules"
+    if decided is None:
+        if answer not in ("NONE", "EMPLOYMENT"):
+            raise ValueError(f"a person needs to decide the special ad category: {doubt}")
+        decided, by = answer, user
+
     launch_id = uuid4()
     short = f"{str(ctx.tenant_id)[:8]}_{str(plan_id)[:8]}_{mandate.version}"
 
@@ -111,7 +141,7 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
             Kind.LEAD_FORM,
             named(Kind.LEAD_FORM),
             {
-                "questions": [q.model_dump() for q in pack.form_questions[:3]],
+                "questions": questions,
                 "privacy_url": facts["privacy_url"],
                 "follow_up_url": facts["booking_link"],
                 "consent_key": conn.ids["consent_key"],
@@ -127,7 +157,8 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
                 # Meta's own limit on this campaign, so it stops even if we are broken. It is
                 # never raised by us. An account limit would also stop the client's own ads.
                 "spend_cap_minor": mandate.monthly_cap,
-                "special_ad_category": plan["special_ad_category"],
+                "special_ad_category": decided,
+                "category_by": by,
             },
         ),
         (Kind.AD_SET, named(Kind.AD_SET), {"countries": countries}),
@@ -225,6 +256,7 @@ class Run:
             facts = await brain.confirmed_facts(ctx)
             pack = await niche.latest(ctx, str(facts.get("niche_pack", "")))
             support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
+            words = []
             for creative_id in self.creatives:
                 content: Any = await session.scalar(
                     text("SELECT content FROM creatives WHERE id = :id"), {"id": creative_id}
@@ -241,6 +273,25 @@ class Run:
                 )
                 if verdict != "pass":
                     raise Blocked(f"an ad no longer passes the checks: {'; '.join(reasons)}")
+                words.append(content)
+            form = self.objects[0]["spec"]
+            wrong = compliance.check_form(
+                form["questions"],
+                form["consent_text"],
+                pack.banned_phrases if pack else [],
+                support,
+                compliance.load_rules(),
+            )
+            if wrong:
+                raise Blocked(f"the lead form no longer passes the checks: {'; '.join(wrong)}")
+            campaign = self.objects[1]["spec"]
+            decided, doubt = compliance.category(
+                wording(words, form["questions"]), "NONE", compliance.load_rules()
+            )
+            # A person's answer stands while the rules are unsure; a clear rule overrides it.
+            unanswered = decided is None and campaign.get("category_by") == "rules"
+            if unanswered or decided not in (None, campaign["special_ad_category"]):
+                raise Blocked(f"the special ad category needs deciding again: {doubt or decided}")
 
     async def gate(self) -> None:
         """Ask the policy engine, with what is true now, before every write."""

@@ -22,7 +22,7 @@ from core.contract import Event, TenantContext
 from core.db import Sessions, tenant_session
 from core.vault import Secret
 from products.followup import product as followup
-from products.meta_ads import optimiser
+from products.meta_ads import launch, optimiser
 from products.meta_ads.meta.account import AdObject, LiveAccount
 from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.leads import LiveLeads
@@ -388,3 +388,77 @@ async def test_each_campaign_we_create_carries_a_meta_spend_cap(world: World) ->
     assert spec.get("spend_cap_minor") == campaign.details.get("spend_cap_minor") == 700_000
     sent = payload(Kind.CAMPAIGN, "n", spec, "1")
     assert sent["spend_cap"] == "700000"
+
+
+# --- 7: the form and the ad category -------------------------------------------------------
+
+
+async def reword(world: World, plan_id: UUID, text_: str) -> None:  # noqa: F811
+    await world.sql(
+        "UPDATE creatives SET content = jsonb_set(content, '{primary_text}', "
+        "to_jsonb(CAST(:x AS text))) WHERE plan_id = :p",
+        x=text_, p=plan_id,
+    )
+
+
+async def category(world: World, launch_id: UUID) -> str:  # noqa: F811
+    await world.run()
+    assert (await world.status(launch_id))[0] == "live"
+    return str(world.made(Kind.CAMPAIGN)[0].details["special_ad_category"])
+
+
+@pytest.mark.parametrize(
+    "question", ["Do you have a disability?", "What is your date of birth?", "Guaranteed savings?"]
+)
+async def test_a_form_that_fails_the_checks_is_not_launched(
+    world: World, question: str  # noqa: F811
+) -> None:
+    pack = niche.read(Path("niches/care_software_au.yaml")).model_dump(mode="json")
+    pack |= {"key": "bad_form", "score_rules": [], "version": 1 + len(question)}
+    pack["form_questions"] = [{"key": "q", "label": question, "options": []}]
+    await world.sql(
+        "INSERT INTO niche_pack_versions (key, version, data) VALUES "
+        "('bad_form', :v, CAST(:d AS jsonb)) ON CONFLICT DO NOTHING",
+        v=pack["version"], d=json.dumps(pack),
+    )
+    await world.sql(
+        "UPDATE brain_facts SET value = '\"bad_form\"' WHERE tenant_id = :t AND key = 'niche_pack'"
+    )
+    await world.sign()
+    try:
+        with pytest.raises(ValueError, match="form"):
+            await world.launched()
+    finally:  # the table is shared by every test
+        await world.sql("DELETE FROM niche_pack_versions WHERE key = 'bad_form'")
+
+
+async def test_recruitment_wording_makes_it_an_employment_ad(world: World) -> None:  # noqa: F811
+    await world.sign()
+    plan_id = await world.plan()  # the planner said NONE
+    await reword(world, plan_id, "We're hiring support workers in Sydney")
+    assert await category(world, await world.request(plan_id)) == "EMPLOYMENT"
+
+
+async def test_an_unsure_category_stops_and_asks_a_person(world: World) -> None:  # noqa: F811
+    await world.sign()
+    plan_id = await world.plan()
+    await reword(world, plan_id, "A career in care starts with good rosters")
+    with pytest.raises(ValueError, match="person"):
+        await world.request(plan_id)
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        ctx = TenantContext(world.tenant, session)
+        launch_id = await launch.request(ctx, plan_id, 5000, "alice", "NONE")
+    assert await category(world, launch_id) == "NONE"
+
+
+async def test_wording_changed_after_the_request_blocks_the_launch(
+    world: World,  # noqa: F811
+) -> None:
+    await world.sign()
+    plan_id = await world.plan()
+    launch_id = await world.request(plan_id)
+    await reword(world, plan_id, "We are hiring now")
+    await world.run()
+    status, error = await world.status(launch_id)
+    assert status == "blocked" and "category" in error
+    assert not world.meta.objects

@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel
@@ -25,6 +26,9 @@ class Rules(BaseModel):
     banned_phrases: list[str]
     claim_words: list[str]
     min_contrast: float
+    sensitive_questions: list[str]
+    employment_phrases: list[str]
+    category_unsure_words: list[str]
 
 
 @lru_cache
@@ -83,6 +87,44 @@ def check(
     if block:
         return "block", block + fix
     return ("fix", fix) if fix else ("pass", [])
+
+
+def check_form(
+    questions: Sequence[Mapping[str, Any]],
+    consent_text: str,
+    banned: Sequence[str],
+    support: str,
+    rules: Rules,
+) -> list[str]:
+    """Why the lead form as it will be sent may not be used. Empty means it may."""
+    asked = " . ".join(
+        [str(q["label"]) for q in questions]
+        + [str(o["label"]) for q in questions for o in q.get("options", [])]
+    ).replace("\u2019", "'")
+    everything = f"{asked} . {consent_text}"
+    reasons = [f"asks about {w}" for w in rules.sensitive_questions if _has(asked, w)]
+    reasons += [
+        f"banned phrase: {p}" for p in [*rules.banned_phrases, *banned] if _has(everything, p)
+    ]
+    reasons += [
+        f"'{w}' with no approved claim behind it"
+        for w in rules.claim_words
+        if _has(everything, w) and not _has(support, w)
+    ]
+    return reasons
+
+
+def category(words: str, planned: str, rules: Rules) -> tuple[str | None, str]:
+    """(special ad category, why a person must decide). Rules decide; the planner's opinion
+    can only add doubt."""
+    words = words.replace("\u2019", "'")
+    if any(_has(words, p) for p in rules.employment_phrases):
+        return "EMPLOYMENT", ""
+    if found := [w for w in rules.category_unsure_words if _has(words, w)]:
+        return None, f"the wording says {', '.join(found)}"
+    if planned != "NONE":
+        return None, "the planner took these for recruitment ads"
+    return "NONE", ""
 
 
 def worst(*verdicts: str) -> str:

@@ -275,7 +275,6 @@ async def seed(sessions: dict[str, Sessions], tenant: UUID, ads: int) -> str:
 PLAN = {
     "offer": "product demo",
     "angles": [{"angle": "pain", "idea": "paperwork"}],
-    "form_questions": ["How many staff?"],
     "special_ad_category": "NONE",
 }
 
