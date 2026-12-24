@@ -12,7 +12,9 @@ import pytest
 from sqlalchemy import text
 
 from apps.set_mode import set_mode
+from core.contract import CheckResult
 from core.vault import Secret
+from products.meta_ads import preflight
 from products.meta_ads.meta.account import AdObject, Insight
 from products.meta_ads.meta.client import Kind, MetaError
 from products.meta_ads.meta.write import LiveMeta
@@ -310,3 +312,24 @@ async def test_a_stop_or_cut_that_is_refused_alerts(
     await go(world)
     assert (await state(world, change))[0] == "blocked"
     assert [a.subject for a in alerts] == ["A pause or budget cut was not done"]
+
+# --- 5: shadow mode is always allowed ------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["failing", "unanswerable"])
+async def test_moving_to_shadow_needs_no_preflight(
+    world: World, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    async def checks(_: Any) -> list[Any]:
+        if how == "unanswerable":
+            raise httpx.HTTPError("Meta is down")
+        return [CheckResult("payment_method", False, "no card")]
+
+    monkeypatch.setattr(preflight, "run", checks)
+    admin, app = world.sessions["admin"], world.sessions["app"]
+    await set_mode(admin, app, world.tenant, "shadow")
+    assert await world.sql("SELECT mode FROM product_installs") == [("shadow",)]
+    for up in ("supervised", "autopilot"):
+        with pytest.raises((ValueError, httpx.HTTPError)):
+            await set_mode(admin, app, world.tenant, up)
+    assert await world.sql("SELECT mode FROM product_installs") == [("shadow",)]

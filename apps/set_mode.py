@@ -1,6 +1,6 @@
 """Operator step until the console exists (phase 8). Uses DATABASE_URL_MIGRATOR for the change
-and DATABASE_URL for preflight, which must pass first, whichever way the mode moves.
-"Pause everything" never needs this.
+and DATABASE_URL for preflight, which must pass before a move to supervised or autopilot.
+Moving to shadow, and "Pause everything", never need it.
 
 python -m apps.set_mode TENANT_ID shadow|supervised|autopilot
 The mandate still wins when it is stricter."""
@@ -21,10 +21,11 @@ from simulator.meta import SimulatedMeta
 
 
 async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -> None:
-    async with tenant_session(app, tenant_id) as session:
-        checks = await preflight.run(TenantContext(tenant_id, session))
-    if failed := preflight.failures(checks):
-        raise ValueError(f"mode not changed: {failed}")
+    if mode != "shadow":  # shadow only takes rights away, so nothing may hold it back
+        async with tenant_session(app, tenant_id) as session:
+            checks = await preflight.run(TenantContext(tenant_id, session))
+        if failed := preflight.failures(checks):
+            raise ValueError(f"mode not changed: {failed}")
     async with tenant_session(admin, tenant_id) as session:
         found = await session.scalar(
             text(
@@ -35,12 +36,13 @@ async def set_mode(admin: Sessions, app: Sessions, tenant_id: UUID, mode: str) -
         )
         if not found:
             raise ValueError("Meta Ads is not installed for that tenant")
-        # The operator has looked: a write queue stopped by errors starts again.
+        # After a passed preflight, a write queue stopped by errors starts again.
         # Named: the migrator's role may not be held back by row security.
-        await session.execute(
-            text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE tenant_id = :t"),
-            {"t": tenant_id},
-        )
+        if mode != "shadow":
+            await session.execute(
+                text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE tenant_id = :t"),
+                {"t": tenant_id},
+            )
         await audit.record(
             session, tenant_id, "operator", "meta.mode", "meta_ads", after={"mode": mode}
         )
