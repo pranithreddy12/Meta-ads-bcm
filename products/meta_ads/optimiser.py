@@ -152,8 +152,6 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
                 leads_total=sum(x.leads for x in mine),
                 last7=window(week, today),
                 previous7=window(previous, week - timedelta(days=1)),
-                spend_today=daily.get(today, 0),
-                earlier_days=[s for d, s in daily.items() if week <= d < today],
                 ads=[
                     rules.Ad(
                         a.meta_id,

@@ -49,6 +49,16 @@ class SimulatedAccount:
             o.id for o in self.things.values() if o.kind == "campaign" and o.status == "ACTIVE"
         ]
 
+    async def daily_spend(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, dict[date, int]]:
+        found: dict[str, dict[date, int]] = {}
+        for r in self.rows:
+            if since <= r.date <= until:
+                days = found.setdefault(r.campaign_id, {})
+                days[r.date] = days.get(r.date, 0) + r.spend
+        return found
+
     async def pause(self, token: Secret, campaign_id: str) -> None:
         self.things[campaign_id] = replace(
             self.things[campaign_id], status="PAUSED", effective_status="PAUSED"

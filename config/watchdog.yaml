@@ -1,0 +1,4 @@
+# [A] A campaign spending this many times its daily average today is paused. The average is
+# over the days it spent in the previous week, and needs at least this many of them.
+spike_multiple: 2
+spike_min_days: 3

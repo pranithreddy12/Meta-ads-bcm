@@ -22,8 +22,6 @@ class Thresholds(BaseModel):
     fatigue_rise: float
     quality_drop: float
     quality_min_leads: int
-    anomaly_multiple: float
-    anomaly_min_days: int
     approval_hours: int = 24
 
 
@@ -59,8 +57,6 @@ class Campaign:
     leads_total: int
     last7: Window = Window()
     previous7: Window = Window()
-    spend_today: int = 0
-    earlier_days: Sequence[int] = ()  # spend per day over the previous week
     ads: Sequence[Ad] = field(default_factory=tuple)
 
 
@@ -101,15 +97,6 @@ def propose(c: Campaign, target_cpl: int | None, th: Thresholds) -> list[Proposa
         found.append(Proposal(rule, target, action, reason, inputs, budget))
 
     # Stops apply during the learning freeze too.
-    if len(c.earlier_days) >= th.anomaly_min_days:
-        normal = sum(c.earlier_days) / len(c.earlier_days)
-        if normal > 0 and c.spend_today > th.anomaly_multiple * normal:
-            add(
-                "anomaly",
-                c.id,
-                "pause",
-                f"Spent {_money(c.spend_today)} today against a usual {_money(normal)}.",
-            )
     if target_cpl is None:
         return found
 

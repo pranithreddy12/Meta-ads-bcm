@@ -1,15 +1,18 @@
 """Independent spend guard: python -m apps.watchdog.main
 
-Its own process, database role and Meta client. It pauses when spend reaches a mandate cap, or
-when the client has pressed "Pause everything". It never unpauses."""
+Its own process, database role and Meta client. It pauses when spend reaches a mandate cap, when a
+campaign spends far above its usual pace, or when the client has pressed "Pause everything".
+It never unpauses."""
 
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import yaml
 from sqlalchemy import text
 
 from apps.watchdog.meta import Guard, LiveGuard, may_write_live
@@ -20,6 +23,25 @@ from core.db import Sessions, make_sessions, tenant_session
 from simulator.account import SimulatedAccount
 
 log = logging.getLogger("watchdog")
+RULES = Path("config/watchdog.yaml")
+
+
+def thresholds() -> dict[str, float]:
+    loaded: dict[str, float] = yaml.safe_load(RULES.read_text("utf-8"))
+    return loaded
+
+
+async def spikes(guard: Guard, token: vault.Secret, account_id: str, today: date) -> list[str]:
+    """Campaigns whose spend today is far above what they usually spend in a whole day."""
+    rules = thresholds()
+    found = []
+    spend = await guard.daily_spend(token, account_id, today - timedelta(days=7), today)
+    for campaign, days in sorted(spend.items()):
+        usual = [amount for day, amount in days.items() if day < today and amount]
+        if len(usual) >= rules["spike_min_days"]:
+            if days.get(today, 0) > rules["spike_multiple"] * sum(usual) / len(usual):
+                found.append(campaign)
+    return found
 
 
 async def check_tenant(
@@ -68,10 +90,14 @@ async def check_tenant(
     ):
         if await guard.spend(token, account_id, since, today) >= cap:
             reasons.append(f"cap_{name}")
-    if not reasons:
+    spiking = await spikes(guard, token, account_id, today)
+    if not reasons and not spiking:
         return []
 
-    active = await guard.active_campaigns(token, account_id)
+    running = await guard.active_campaigns(token, account_id)
+    # A cap stops everything; a spike stops the campaign that is spiking.
+    active = running if reasons else [c for c in running if c in spiking]
+    reasons += [f"spike_{c}" for c in spiking]
     paused, failed = [], []
     if mandate.watchdog_may_pause:
         for campaign in active:

@@ -24,6 +24,10 @@ class Guard(Protocol):
 
     async def active_campaigns(self, token: Secret, account_id: str) -> list[str]: ...
 
+    async def daily_spend(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, dict[date, int]]: ...
+
     async def pause(self, token: Secret, campaign_id: str) -> None: ...
 
 
@@ -86,6 +90,33 @@ class LiveGuard:
             after = cursor
         else:  # a short list must not read as "everything is paused"
             raise httpx.HTTPError("too many pages of campaigns")
+        return found
+
+    async def daily_spend(
+        self, token: Secret, account_id: str, since: date, until: date
+    ) -> dict[str, dict[date, int]]:
+        found: dict[str, dict[date, int]] = {}
+        after = ""
+        for _ in range(50):
+            data = await self._call(
+                "GET",
+                token,
+                f"{_act(account_id)}/insights",
+                level="campaign",
+                time_increment="1",
+                fields="campaign_id,date_start,spend",
+                time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+                **({"after": after} if after else {}),
+            )
+            for r in data["data"]:
+                day = date.fromisoformat(r["date_start"])
+                found.setdefault(r["campaign_id"], {})[day] = int(Decimal(r["spend"]) * 100)
+            cursor = data.get("paging", {}).get("cursors", {}).get("after", "")
+            if not data["data"] or not cursor or cursor == after:
+                break
+            after = cursor
+        else:
+            raise httpx.HTTPError("too many pages of spend")
         return found
 
     async def pause(self, token: Secret, campaign_id: str) -> None:

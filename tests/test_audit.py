@@ -568,3 +568,31 @@ async def test_any_changed_field_stops_activation(path: str, value: Any) -> None
         at[last] = value
     with pytest.raises(launch.Mismatch):
         await read_back(replies)
+
+
+# --- 9: spend spikes are the watchdog's job ------------------------------------------------
+
+
+def history(ads: AdsWorld, today_spend: int, days: int = 4) -> None:
+    for ago in range(1, days + 1):
+        ads.spend("201", 1000, days_ago=ago)
+    ads.spend("201", today_spend)
+
+
+async def test_the_watchdog_pauses_a_campaign_spending_far_above_usual(ads: AdsWorld) -> None:
+    await ads.sign()
+    history(ads, 2001)  # caps are far away: only the pace is wrong
+    assert await ads.guard() == ["spike_100"]
+    assert ads.status() == "PAUSED"
+    [(after,)] = await ads.rows("SELECT after FROM audit_log WHERE action = 'watchdog.paused'")
+    assert after["paused"] == ["100"]
+
+
+@pytest.mark.parametrize(("spent", "days"), [(2000, 4), (9000, 2)], ids=["within", "too-new"])
+async def test_ordinary_or_unjudgeable_spend_is_left_alone(
+    ads: AdsWorld, spent: int, days: int
+) -> None:
+    await ads.sign()
+    history(ads, spent, days)
+    assert await ads.guard() == []
+    assert ads.status() == "ACTIVE"

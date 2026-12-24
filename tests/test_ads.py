@@ -316,7 +316,7 @@ def test_quality_guard_and_fatigue() -> None:
     assert "fatigue" in found(tired)
 
 
-def test_ad_and_anomaly_rules_apply_even_while_frozen() -> None:
+def test_ad_rules_apply_even_while_frozen() -> None:
     ads = [
         rules.Ad("dead", True, 3 * T, 0),
         rules.Ad("weak", True, 5 * T, 2),
@@ -324,15 +324,14 @@ def test_ad_and_anomaly_rules_apply_even_while_frozen() -> None:
         rules.Ad("ok2", True, T, 1),
         rules.Ad("off", False, 9 * T, 0),
     ]
-    young = campaign(age_days=1, ads=ads, spend_today=900, earlier_days=[100, 100, 100])
+    young = campaign(age_days=1, ads=ads)
     assert [(p.rule, p.target) for p in rules.propose(young, T, TH)] == [
-        ("anomaly", "c"),
         ("dead_ad", "dead"),
         ("weak_ad", "weak"),
     ]
     two = campaign(age_days=1, ads=ads[1:3])
     assert found(two) == []  # never drop below two ads
-    assert found(replace(young, ads=ads), None) == ["anomaly"]  # no target: no cost rules
+    assert found(replace(young, ads=ads), None) == []  # no target: no cost rules
 
 
 async def test_live_account_reader_parses_documented_fields() -> None:
