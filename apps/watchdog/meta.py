@@ -45,7 +45,10 @@ class LiveGuard:
     ) -> dict[str, Any]:
         async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
             response = await client.request(
-                method, f"{GRAPH}/{path}", params={**params, "access_token": token.reveal()}
+                method,
+                f"{GRAPH}/{path}",
+                params=params,
+                headers={"Authorization": f"Bearer {token.reveal()}"},
             )
         response.raise_for_status()
         body: dict[str, Any] = response.json()

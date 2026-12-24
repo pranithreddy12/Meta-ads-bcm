@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Literal
@@ -42,6 +42,18 @@ redact.install()
 if os.environ.get("AI_MODE") == "live":
     ai.backend = ai.claude
 app = FastAPI(title="Automation Platform")
+
+
+@app.middleware("http")
+async def scrub_replies(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    reply = await call_next(request)
+    if not reply.headers.get("content-type", "").startswith("application/json"):
+        return reply
+    body = b"".join([part async for part in reply.body_iterator])  # type: ignore[attr-defined]
+    headers = {k: v for k, v in reply.headers.items() if k != "content-length"}
+    return Response(redact.redact(body.decode()), reply.status_code, headers)
 
 
 @lru_cache

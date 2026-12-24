@@ -38,7 +38,9 @@ class Graph:
     async def get(self, token: Secret, path: str, **params: str) -> dict[str, Any]:
         async with httpx.AsyncClient(transport=self.transport, timeout=20) as client:
             response = await client.get(
-                f"{GRAPH}/{path}", params={**params, "access_token": token.reveal()}
+                f"{GRAPH}/{path}",
+                params=params,
+                headers={"Authorization": f"Bearer {token.reveal()}"},
             )
         response.raise_for_status()
         if usage_pct(response.headers) >= SLOW_AT_PCT:

@@ -164,7 +164,9 @@ class LiveMeta:
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=30) as client:
                 response = await client.post(
-                    f"{GRAPH}/{path}", data={**data, "access_token": self.token.reveal()}
+                    f"{GRAPH}/{path}",
+                    data=data,
+                    headers={"Authorization": f"Bearer {self.token.reveal()}"},
                 )
         except httpx.TransportError as error:
             raise MetaTimeout(f"no answer to {path}") from error
