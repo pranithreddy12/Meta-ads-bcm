@@ -40,3 +40,9 @@ Must be running whenever ads are. Each cycle (15 minutes) logs `checked N tenant
 line for 30 minutes means it is down: restart it, and check spend in Ads Manager.
 `watchdog check failed for tenant` or `could not pause` needs action now: pause in Ads Manager.
 After a cap pause, only a person restarts the campaign; over cap it is paused again.
+
+## AI and ads
+- `this month's AI budget is used up`: raise `monthly_budget_usd` in `config/ai.yaml` or wait.
+- A plan `failed` shows the reason on the plan; the worker log has the trace.
+- Spend by tenant: `SELECT tenant_id, sum(coalesce(actual, reserved))/1e6 FROM llm_usage
+  WHERE created_at >= date_trunc('month', now()) GROUP BY 1;`

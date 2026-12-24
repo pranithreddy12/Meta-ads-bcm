@@ -62,3 +62,11 @@ Watchdog drill, on the pilot account with a small test campaign:
 4. [ ] Within 15 minutes of the cap being reached the campaign shows paused in Ads Manager, and
    the dashboard activity lists it. Note how long it took and how far spend overshot.
 5. [ ] Set `META_LIVE_WRITE=0` again if the drill is over.
+
+## Phase 4 gate (no Meta account needed)
+You would publish 8 of 10 ads unedited.
+1. [ ] Sign in to the Anthropic API (see README).
+2. [ ] Copy `briefs/example.yaml` to `briefs/mine.yaml`; fill in only true statements and proof.
+3. [ ] `python -m apps.preview_ads briefs/mine.yaml review.html`, open the file, count the ads
+   you would publish as they are. Note what was wrong with the rest.
+4. [ ] Read the `block` reasons too: a good ad blocked means a rule is too strict.

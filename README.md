@@ -1,7 +1,7 @@
 # Automation Platform
 
 Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
-Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **3**.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **4**.
 
 ## Run
 
@@ -39,3 +39,12 @@ Create `products/<key>/` with `manifest.yaml`, `product.py` (exposing `product`,
 `core/contract.py`) and, if it has tables, `migrations/` whose first revision sets
 `branch_labels=("<key>",)` and `depends_on="core_0001"`, and calls `core.rls.enable_rls`.
 No change in `core/` is needed. `tests/fixtures/products/dummy` is the worked example.
+
+## Ads (phase 4)
+`AI_MODE=live` on the API and worker turns the model on; without it no model is called.
+Credentials: `ant auth login   # or set ANTHROPIC_API_KEY`, ant CLI:
+https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+Images are rendered by an installed Edge or Chromium (`RENDER_BROWSER` to choose).
+To review ads from a brief, with the services up, migrated and niche packs loaded (costs money):
+
+    python -m apps.preview_ads briefs/mine.yaml review.html

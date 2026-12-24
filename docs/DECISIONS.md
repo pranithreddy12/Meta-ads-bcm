@@ -78,3 +78,23 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 - Spend units (major) and daily_budget units (minor) are unverified until the gate comparison.
 - Ad tables live in `products/meta_ads/migrations`.
 - No Playwright tests yet: the dashboard needs a real Clerk app to sign in.
+
+## Phase 4
+- Model, effort, prices and the monthly AI budget per tenant are in `config/ai.yaml` [A].
+  Model `claude-opus-5-6` with the API's automatic fallback for declined requests. It needs
+  30-day data retention on the Anthropic organisation.
+- Budget: the worst case is reserved before each call and replaced by actual use. A failed call
+  keeps its reservation unless the API rejected it. Over budget means no call.
+- Content Studio / LeadForge code was never provided, so the reservation is written here.
+- No model sees lead data, mandate caps or any amount of budget. It has no tools.
+- Website reader: one page (no link following), public addresses only, connects to the checked
+  address. Its output is unconfirmed facts and unapproved claims; a claim is kept only if its
+  quote is on the page.
+- Ads are built only from confirmed facts and approved claims. Code rules run on every ad; the
+  AI reviewer can make a verdict stricter, never looser. Failing to review blocks.
+- "Fix" ads are shown with reasons; there is no automatic rewrite.
+- Compliance results are stored on the creative, not in a separate `compliance_checks` table.
+- One square 1080x1080 template. No photos, screenshots or AI images yet.
+- A plan left `working` by a crash stays so; request a new one.
+- No Ads gallery page yet (the API serves it; the web app needs Clerk). Website reading runs
+  inside the request.
