@@ -3,6 +3,7 @@
 import { SignInButton } from "@clerk/nextjs";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../useApi";
+import { removeBusiness } from "./remove";
 
 type Client = {
   id: string;
@@ -64,17 +65,10 @@ export default function Operator() {
     if (reason) void run(() => call("operator/kill-switch", "POST", { on, reason }));
   };
 
-  const remove = (c: Client) => {
-    const name = window.prompt(`This deletes ${c.name} and all its data. Type its name to confirm.`);
-    if (!name) return;
-    const checked = window.confirm(
-      "OK: I checked Ads Manager and nothing of ours is running.\n" +
-        "Cancel: pause their ads now and delete only if Meta confirms.",
-    );
+  const remove = (c: Client) =>
     void run(() =>
-      call(`operator/tenants/${c.id}`, "DELETE", { confirm_name: name, ads_checked: checked }),
+      removeBusiness(c.name, window, (body) => call(`operator/tenants/${c.id}`, "DELETE", body)),
     );
-  };
 
   function narrow(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
