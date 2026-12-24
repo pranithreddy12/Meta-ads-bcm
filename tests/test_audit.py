@@ -373,3 +373,18 @@ async def test_the_watchdog_alerts_when_it_cannot_read_spend(
     await ads.guard()
     await ads.guard()
     assert len(alerts) == 1 and "spend" in alerts[0].subject.lower()
+
+
+# --- 6: a spend limit held by Meta ---------------------------------------------------------
+
+
+async def test_each_campaign_we_create_carries_a_meta_spend_cap(world: World) -> None:  # noqa: F811
+    await world.sign(monthly_cap=700_000)
+    launch_id = await world.launched()
+    await world.run()
+    assert (await world.status(launch_id))[0] == "live"
+    [(spec,)] = await world.sql("SELECT spec FROM desired_objects WHERE kind = 'campaign'")
+    [campaign] = world.made(Kind.CAMPAIGN)
+    assert spec.get("spend_cap_minor") == campaign.details.get("spend_cap_minor") == 700_000
+    sent = payload(Kind.CAMPAIGN, "n", spec, "1")
+    assert sent["spend_cap"] == "700000"

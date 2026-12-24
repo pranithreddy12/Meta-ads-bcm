@@ -37,7 +37,7 @@ EDGES = {
 }
 READ = {
     Kind.LEAD_FORM: "id,name",
-    Kind.CAMPAIGN: "id,name,status,daily_budget,objective,special_ad_categories",
+    Kind.CAMPAIGN: "id,name,status,daily_budget,spend_cap,objective,special_ad_categories",
     Kind.AD_SET: "id,name,status,campaign_id,targeting",
     Kind.CREATIVE: "id,name",
     Kind.AD: "id,name,status,adset_id",
@@ -107,6 +107,7 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
             "buying_type": "AUCTION",
             "bid_strategy": "LOWEST_COST_WITHOUT_CAP",  # the default needs a bid cap
             "daily_budget": str(spec["daily_budget_minor"]),
+            "spend_cap": str(spec["spend_cap_minor"]),
             "special_ad_categories": j([spec["special_ad_category"]]),
         }
     if kind is Kind.AD_SET:
@@ -230,6 +231,7 @@ class LiveMeta:
                 "objective": {v: k for k, v in OBJECTIVE.items()}.get(o.get("objective", "")),
                 "daily_budget_minor": int(o["daily_budget"]) if o.get("daily_budget") else None,
                 "special_ad_category": categories[0],
+                "spend_cap_minor": int(o["spend_cap"]) if o.get("spend_cap") else None,
             }
         elif kind is Kind.AD_SET:
             geo = o.get("targeting", {}).get("geo_locations", {})

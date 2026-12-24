@@ -15,7 +15,8 @@ async def test_timeout_after_success_leaves_one_findable_paused_object() -> None
     meta = SimulatedMeta()
     client: MetaClient = meta
     meta.faults = [Fault.TIMEOUT_AFTER_SUCCESS]
-    spec = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE"}
+    spec = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE",
+            "spend_cap_minor": 700_000}
     with pytest.raises(MetaTimeout):
         await client.create("act_1", Kind.CAMPAIGN, "t_p_1_abc", spec)
     [found] = await client.find("act_1", Kind.CAMPAIGN, "t_p_1_abc")

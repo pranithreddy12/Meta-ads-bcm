@@ -261,7 +261,8 @@ async def test_a_difference_from_the_plan_stops_before_anything_is_on(world: Wor
 async def test_two_objects_with_our_name_stop_the_launch(world: World) -> None:
     launch_id = await world.launched()
     [(name,)] = await world.sql("SELECT name FROM desired_objects WHERE seq = 1")
-    spec = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE"}
+    spec = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE",
+                "spend_cap_minor": 700_000}
     for _ in range(2):
         await world.meta.create("act_1", Kind.CAMPAIGN, name, spec)
     await world.run()
@@ -418,7 +419,8 @@ async def test_live_client_requests() -> None:
 
     live = LiveMeta(vault.Secret("t"), "77", httpx.MockTransport(respond))
     assert await live.upload_image("act_1", PNG) == "abc"
-    campaign = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE"}
+    campaign = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE",
+                "spend_cap_minor": 700_000}
     await live.create("act_1", Kind.CAMPAIGN, "n", campaign)
     await live.create("act_1", Kind.AD_SET, "n", {"campaign_id": "9", "countries": ["AU"]})
     await live.create("act_1", Kind.AD, "n", {"ad_set_id": "9", "creative_id": "8"})

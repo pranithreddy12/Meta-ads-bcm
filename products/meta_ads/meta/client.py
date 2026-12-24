@@ -23,7 +23,7 @@ DELIVERS = (Kind.CAMPAIGN, Kind.AD_SET, Kind.AD)  # the kinds that have a status
 
 # What is read back and compared with the plan before anything is switched on.
 VERIFY: dict[Kind, tuple[str, ...]] = {
-    Kind.CAMPAIGN: ("objective", "daily_budget_minor", "special_ad_category"),
+    Kind.CAMPAIGN: ("objective", "daily_budget_minor", "spend_cap_minor", "special_ad_category"),
     Kind.AD_SET: ("campaign_id", "countries"),
     Kind.AD: ("ad_set_id",),
 }

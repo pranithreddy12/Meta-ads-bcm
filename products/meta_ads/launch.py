@@ -124,6 +124,9 @@ async def request(ctx: TenantContext, plan_id: UUID, daily_budget: int, user: st
             {
                 "objective": "leads",
                 "daily_budget_minor": daily_budget,
+                # Meta's own limit on this campaign, so it stops even if we are broken. It is
+                # never raised by us. An account limit would also stop the client's own ads.
+                "spend_cap_minor": mandate.monthly_cap,
                 "special_ad_category": plan["special_ad_category"],
             },
         ),
