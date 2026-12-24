@@ -65,8 +65,9 @@ async def pause_ads(sessions: Sessions, tenant_id: UUID, guard: Guard | None = N
             account_id = await session.scalar(
                 text(
                     "SELECT external_ids->>'ad_account_id' FROM connections "
-                    "WHERE provider = 'meta_business' AND status = 'active'"
-                )
+                    "WHERE tenant_id = :t AND provider = 'meta_business' AND status = 'active'"
+                ),
+                {"t": tenant_id},
             )
             token = await vault.load(
                 TenantContext(tenant_id, session), vault.LocalKeys.from_env(), "meta_business"

@@ -53,8 +53,9 @@ async def check_tenant(
         account_id = await session.scalar(
             text(
                 "SELECT external_ids->>'ad_account_id' FROM connections "
-                "WHERE provider = 'meta_business' AND status = 'active'"
-            )
+                "WHERE tenant_id = :t AND provider = 'meta_business' AND status = 'active'"
+            ),
+            {"t": tenant_id},
         )
         mandate = (
             await session.execute(

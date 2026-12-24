@@ -116,10 +116,11 @@ async def load(ctx: TenantContext, keys: KeyProvider, provider: str) -> Secret |
     row = (
         await ctx.session.execute(
             text(
+                # Named: the watchdog's role sees every tenant's row.
                 "SELECT ciphertext, wrapped_key, key_id FROM connections "
-                "WHERE provider = :p AND status = 'active'"
+                "WHERE tenant_id = :t AND provider = :p AND status = 'active'"
             ),
-            {"p": provider},
+            {"t": ctx.tenant_id, "p": provider},
         )
     ).first()
     if row is None:

@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any
 from uuid import UUID
@@ -9,8 +10,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from apps.api.main import app
+from apps.connect_meta import connect
 from apps.set_mode import set_mode
-from core import email
+from apps.watchdog import main as watchdog
+from core import email, vault
 from core.db import Sessions, tenant_session
 from products.meta_ads import preflight
 from tests.seeding import MARK, Catalogue, seed, snapshot
@@ -351,3 +354,65 @@ async def test_an_operator_step_for_one_tenant_leaves_the_others_alone(
     monkeypatch.setattr(preflight, "run", passes)
     await set_mode(sessions["admin"], sessions["app"], a, "shadow")
     assert await snapshot(sessions["admin"], catalogue, b) == before
+
+
+class Asked:
+    """Records which account and token the watchdog came with."""
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str]] = set()
+
+    async def timezone(self, token: vault.Secret, account_id: str) -> str:
+        self.seen.add((account_id, token.reveal()))
+        return "Australia/Sydney"
+
+    async def spend(self, *_: Any) -> int:
+        return 0
+
+    async def daily_spend(self, *_: Any) -> dict[str, Any]:
+        return {}
+
+    async def active_campaigns(self, token: vault.Secret, account_id: str) -> list[str]:
+        self.seen.add((account_id, token.reveal()))
+        return []
+
+    async def pause(self, *_: Any) -> None: ...
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["caps", "pause-everything"])
+async def test_the_watchdog_uses_each_tenants_own_account_and_token(
+    sessions: dict[str, Sessions],
+    tenants: tuple[UUID, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    stopped: bool,
+) -> None:
+    """Its database role sees every connection, so it has to ask for the right one."""
+    monkeypatch.setenv("VAULT_KEYS", json.dumps({"v1": "A" * 43 + "="}))
+    monkeypatch.setenv("VAULT_KEY_ID", "v1")
+    monkeypatch.delenv("META_LIVE_READ", raising=False)
+    for n, tenant in enumerate(tenants, start=1):
+        ids = {"page_id": str(n), "ad_account_id": f"act_{n}"}
+        await connect(sessions["admin"], tenant, ids, vault.Secret(f"token-{n}"))
+        async with sessions["admin"]() as session, session.begin():
+            await session.execute(
+                text(
+                    "INSERT INTO mandates (tenant_id, version, daily_cap, weekly_cap, "
+                    "monthly_cap, max_step_pct, cooldown_hours, offers, locations, mode, "
+                    "watchdog_may_pause, starts_at, ends_at, signer, signer_name, "
+                    "content_hash) VALUES (:t, 1, 100, 100, 100, 20, 72, '[]', '[]', 'shadow', "
+                    "true, now(), now() + interval '1 day', 'u', 'n', 't')"
+                ),
+                {"t": tenant},
+            )
+            if stopped:
+                await session.execute(
+                    text(
+                        "INSERT INTO kill_switches (tenant_id, scope, reason, set_by) "
+                        "VALUES (:t, 'tenant', 'r', 'u')"
+                    ),
+                    {"t": tenant},
+                )
+    guard = Asked()
+    done = await watchdog.run_once(sessions["watchdog"], guard)
+    assert set(done) == set(tenants), "a tenant was not checked"
+    assert guard.seen == {("act_1", "token-1"), ("act_2", "token-2")}
