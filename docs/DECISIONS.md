@@ -60,3 +60,21 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
   15 minute backfill (24 hour window) covers what it gives up on.
 - Email goes through SMTP, so any provider works. Phone and SMS follow-up are not built.
 - Lead and Leads screens are not built: there is no web app yet.
+
+## Phase 3
+- "Pause everything" also pauses the ads: the watchdog treats a client's own tenant-wide switch
+  as a reason to pause, if the mandate lets it pause. Operator switches do not pause ads.
+- The watchdog has its own process, database role and Meta client, and imports no product or
+  policy code. It reads spend from Meta itself, so it works when sync and optimiser are down.
+  Caps are reached at `spend >= cap`. It never unpauses.
+- Watchdog alerts are log lines and dashboard entries. Telling the client by email is not built.
+- Live pause needs `META_LIVE_READ=1`, `META_LIVE_WRITE=1` and an allowlisted ad account.
+- The optimiser has no code that writes to Meta. Every proposal is stored with the policy
+  verdict. Proposals need the tenant's target cost per lead, offer and locations (settings).
+- Not built: "tracking broken / landing page error" hard stop (no signal to read yet), ranking
+  by cost per qualified lead, spend_ledger (daily spend is summed from insights_daily).
+- Leads and qualified leads come from our CRM by ad id. Meta's own lead count is stored raw
+  (`insights_daily.actions`) but not shown: its action name is unverified.
+- Spend units (major) and daily_budget units (minor) are unverified until the gate comparison.
+- Ad tables live in `products/meta_ads/migrations`.
+- No Playwright tests yet: the dashboard needs a real Clerk app to sign in.

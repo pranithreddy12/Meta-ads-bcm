@@ -47,3 +47,18 @@ SELECT l.created_at AS lead_in, m.sent_at, m.sent_at - l.created_at AS took, m.s
 
 To confirm from the first real lead: the signature check passes (HMAC-SHA256 is our reading of
 the docs), and the form's field names (`full_name`, `email` or `work_email`, `phone_number`).
+
+## Phase 3 gate (after the phase 2 setup)
+Numbers match Ads Manager:
+1. [ ] With `META_LIVE_READ=1`, wait for the insights job (3 hours) with ads running.
+2. [ ] Compare 7 day spend and impressions per ad with Ads Manager (same date range, account
+   timezone). If spend or daily budget is off by 100x, our unit assumption is wrong.
+
+Watchdog drill, on the pilot account with a small test campaign:
+1. [ ] App permission `ads_management`; the token's user can manage the ad account.
+2. [ ] Sign a mandate with `watchdog_may_pause` true and a daily cap just above today's spend,
+   or press "Pause everything".
+3. [ ] Set `META_LIVE_WRITE=1` for the watchdog process only. Start it.
+4. [ ] Within 15 minutes of the cap being reached the campaign shows paused in Ads Manager, and
+   the dashboard activity lists it. Note how long it took and how far spend overshot.
+5. [ ] Set `META_LIVE_WRITE=0` again if the drill is over.

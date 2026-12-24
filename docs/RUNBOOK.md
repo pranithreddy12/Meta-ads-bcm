@@ -34,3 +34,9 @@ tokens are decrypted with the key they were written with.
    `expired`, `failed`, `sending` (worker died mid-send: check the provider before resending),
    `simulated` (EMAIL_MODE is not smtp).
 3. No message row: no consent ticked, no email, or a brain fact or niche pack is missing.
+
+## Watchdog
+Must be running whenever ads are. Each cycle (15 minutes) logs `checked N tenants`; no such
+line for 30 minutes means it is down: restart it, and check spend in Ads Manager.
+`watchdog check failed for tenant` or `could not pause` needs action now: pause in Ads Manager.
+After a cap pause, only a person restarts the campaign; over cap it is paused again.
