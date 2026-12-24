@@ -42,3 +42,15 @@ def test_the_checker_catches_breaches() -> None:
     assert violations(Path("core/x.py"), ["products.meta_ads.y"])
     assert violations(Path("products/a/x.py"), ["products.b.y"])
     assert not violations(Path("products/a/x.py"), ["products.a.y", "core.events.emit"])
+
+
+def test_the_spending_model_shares_no_code_with_the_cap_check() -> None:
+    ours = [
+        m for m in imports(Path("simulator/market.py"))
+        if m.split(".")[0] in {"core", "apps", "products", "simulator"}
+    ]
+    assert sorted(ours) == [  # plain data, no logic
+        "products.meta_ads.meta.account.AdObject",
+        "products.meta_ads.meta.account.Insight",
+        "simulator.account.SimulatedAccount",
+    ]

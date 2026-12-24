@@ -29,6 +29,7 @@ PAGE = "0"  # the simulator has one Page and does not check which
 class Fault(StrEnum):
     TIMEOUT_AFTER_SUCCESS = "timeout_after_success"
     RATE_LIMIT = "rate_limit"
+    REFUSED = "refused"  # an error answer: nothing was written
 
 
 class SimulatedMeta(SimulatedChecks):
@@ -49,6 +50,8 @@ class SimulatedMeta(SimulatedChecks):
         fault = self.faults.pop(0) if self.faults else None
         if fault is Fault.RATE_LIMIT:
             raise RateLimited(account_id)
+        if fault is Fault.REFUSED:
+            raise MetaError(account_id)
         self.writes += 1
         return fault
 
