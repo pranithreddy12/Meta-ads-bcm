@@ -1,7 +1,16 @@
 # Automation Platform
 
 Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
-Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **4**.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **5**.
+
+## Phase 5: launcher and reconciler
+
+An owner turns a ready plan into ads with `POST /tenants/{id}/meta-ads/launches`
+(`plan_id`, `daily_budget_minor`). The click is the approval. The worker creates everything
+PAUSED, reads it back, compares it with the plan and switches the campaign on last. Every
+write passes the policy engine. Nothing is created without first looking for it by name.
+Live writes need `META_LIVE_READ=1`, `META_LIVE_WRITE=1` and an allowlisted ad account;
+without them the launch goes to the simulator.
 
 ## Run
 

@@ -70,3 +70,15 @@ You would publish 8 of 10 ads unedited.
 3. [ ] `python -m apps.preview_ads briefs/mine.yaml review.html`, open the file, count the ads
    you would publish as they are. Note what was wrong with the rest.
 4. [ ] Read the `block` reasons too: a good ad blocked means a rule is too strict.
+
+## Before the first live launch
+
+1. The token needs `ads_management`, `pages_manage_ads`, `pages_read_engagement`,
+   `pages_show_list`. The person or system user needs the ADVERTISE task on the Page.
+2. Accept the lead ads terms for the Page in Meta, and set a payment method.
+3. In `.env`: `META_LIVE_READ=1`, `META_LIVE_WRITE=1`,
+   `META_LIVE_ALLOWED_AD_ACCOUNTS=act_...` (a test account first).
+4. Confirm the `privacy_url` and `booking_link` facts (https). Mandate locations are two-letter
+   country codes.
+5. Launch with a small daily budget, then pause it in Ads Manager and check that the
+   reconciler reports it within 15 minutes.

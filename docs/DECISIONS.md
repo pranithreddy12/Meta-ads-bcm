@@ -98,3 +98,24 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 - A plan left `working` by a crash stays so; request a new one.
 - No Ads gallery page yet (the API serves it; the web app needs Clerk). Website reading runs
   inside the request.
+
+## Phase 5: launcher and reconciler (2026-12-24)
+
+- The unique name is `{tenant}_{plan}_{mandate}_{kind}_{uuid}`, saved before anything is created.
+- The campaign is switched on last, so a launch stopped half way delivers nothing.
+- One writer per ad account is a Postgres advisory lock, not a Celery queue.
+- Three errors with no successful write in between stop the queue until the owner retries.
+- Reconciler compares the configured status, name and daily budget. It never writes to Meta.
+- `advantage_audience` is 1, `age_min` 18, countries only, automatic placements.
+- Creative features opted out: the five whose OPT_OUT shape Meta documents (text overlay,
+  image touch-ups, description automation, relevant comments, product extensions). The design
+  says to set each one; Meta lists about 50, most undocumented. Check previews on a real account.
+- Lead form: higher-intent review on, FULL_NAME and EMAIL. No work email or SMS verification yet.
+
+Unverified against a real account (official pages did not settle them):
+- `daily_budget` in minor units; `bid_strategy` LOWEST_COST_WITHOUT_CAP accepted as sent.
+- The image upload reply shape; listing lead forms and creatives by name.
+- Whether a System User token may create lead forms (the guide uses a Page token).
+- How soon a new object shows in a list after a timed-out create. We wait one minute.
+- Special ad categories (EMPLOYMENT) may need `special_ad_category_country` and other
+  targeting limits. Do not launch a recruitment ad live until checked.

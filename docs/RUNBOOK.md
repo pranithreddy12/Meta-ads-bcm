@@ -46,3 +46,22 @@ After a cap pause, only a person restarts the campaign; over cap it is paused ag
 - A plan `failed` shows the reason on the plan; the worker log has the trace.
 - Spend by tenant: `SELECT tenant_id, sum(coalesce(actual, reserved))/1e6 FROM llm_usage
   WHERE created_at >= date_trunc('month', now()) GROUP BY 1;`
+
+## Launches
+
+Set the mode (every install starts in shadow, which writes nothing):
+
+    python -m apps.set_mode TENANT_ID supervised
+
+`GET /tenants/{id}/meta-ads/launches` shows each launch, its Meta ids and any hand changes.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| requested | queued or retrying | wait; `error` says why it is waiting |
+| live | switched on | nothing |
+| blocked | the policy engine or a check said no | fix the reason, then request a new launch |
+| mismatch | Meta differs from the plan | inspect the objects in Ads Manager before anything else |
+| failed | three errors, or a fault on our side | fix it, then `POST .../launches/{id}/retry` |
+
+A stopped launch can leave PAUSED objects in Ads Manager. They spend nothing. A new launch
+makes new ones, so delete the old ones by hand.
