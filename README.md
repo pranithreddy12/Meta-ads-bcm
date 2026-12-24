@@ -1,7 +1,7 @@
 # Automation Platform
 
 Multi-tenant platform for automation products. First product: Meta Ads Autopilot.
-Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **0**.
+Design: `docs/DESIGN.md`. Decisions: `docs/DECISIONS.md`. Current phase: **1**.
 
 ## Run
 
@@ -10,7 +10,8 @@ Copy-Item .env.example .env   # then fill in the passwords and export the URLs
 docker compose up -d
 uv sync
 uv run python -m core.migrate                        # needs DATABASE_URL_MIGRATOR
-uv run uvicorn apps.api.main:app                     # needs nothing
+uv run python -m core.niche                          # load niche packs, same URL
+uv run uvicorn apps.api.main:app                     # needs DATABASE_URL, CLERK_ISSUER
 uv run celery -A apps.worker.main worker -B -P solo  # needs DATABASE_URL, DATABASE_URL_RELAY
 ```
 

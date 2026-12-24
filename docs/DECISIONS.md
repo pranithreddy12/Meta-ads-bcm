@@ -29,3 +29,21 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 - The Meta client interface uses our names. No Meta field names exist yet; they are written
   with the live client, after reading the current docs.
 - `apps/watchdog`, `apps/web` and `niches/` are created when a phase first needs them.
+
+## Phase 1
+- Every action except `pause` must state the campaign's resulting daily budget and passes every
+  check, whatever kind it declares. Lowering an existing budget skips only the cap checks.
+- In supervised mode the optimiser's pauses wait for a click. The watchdog does not.
+- Weekly and monthly caps must hold both for the rest of this period and for a full later one
+  (7 and 31 days). So a weekly cap under 7.75 x the daily budget limits the budget.
+- Weeks start Monday. Meta's week start is unverified.
+- Meta's developer docs say a day can spend 25% over the daily budget
+  (developers.facebook.com/docs/marketing-api/bidding/overview/budgets, read 2026-12-24).
+  `config/policy.yaml` keeps 1.75 until the weekly behaviour is confirmed.
+- Policy verdicts are written to `audit_log`; the `decisions` table arrives in phase 3.
+- `load_controls` loads mandate, mode and kill switches. Account, budgets and spend are not
+  stored until phase 3, so until then only pauses can be allowed.
+- Vault master keys come from the environment. Move to a managed KMS before real client tokens.
+- The migrator database user must be a superuser or have BYPASSRLS (operator kill switch).
+- Deferred: brand asset upload and object storage (with creative, phase 4); revoking Meta
+  tokens on account deletion (with connections, phase 2).
