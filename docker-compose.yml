@@ -1,4 +1,4 @@
-# Local infrastructure only. api and worker run on the host (see README).
+# Local infrastructure only. api, worker and beat run on the host (see README).
 services:
   postgres:
     image: postgres:17

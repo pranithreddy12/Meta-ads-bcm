@@ -1,4 +1,4 @@
-"""celery -A apps.worker.main worker -B"""
+"""Two processes: `celery -A apps.worker.main worker` and `... beat` (-B fails on Windows)."""
 
 import asyncio
 import os

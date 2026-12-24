@@ -12,7 +12,8 @@ uv sync
 uv run python -m core.migrate                        # needs DATABASE_URL_MIGRATOR
 uv run python -m core.niche                          # load niche packs, same URL
 uv run uvicorn apps.api.main:app                     # needs DATABASE_URL, CLERK_ISSUER
-uv run celery -A apps.worker.main worker -B -P solo  # needs DATABASE_URL, DATABASE_URL_RELAY
+uv run celery -A apps.worker.main worker -P solo -l info   # needs DATABASE_URL, DATABASE_URL_RELAY, vault keys
+uv run celery -A apps.worker.main beat -l info             # separate terminal: the scheduler
 ```
 
 ## Test
