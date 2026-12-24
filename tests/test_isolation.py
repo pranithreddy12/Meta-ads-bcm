@@ -6,7 +6,8 @@ from sqlalchemy.exc import DBAPIError
 
 from core.db import Sessions, tenant_session
 
-GLOBAL_TABLES = {"alembic_version", "tenants"}  # tenants is isolated on id, checked below
+# tenants is isolated on id; the other two hold no tenant data.
+GLOBAL_TABLES = {"alembic_version", "tenants", "deletion_log", "niche_pack_versions"}
 
 
 async def test_every_table_forces_row_level_security(sessions: dict[str, Sessions]) -> None:
@@ -24,7 +25,7 @@ async def test_every_table_forces_row_level_security(sessions: dict[str, Session
             )
         ).all()
     for name, forced, has_policy, has_tenant in tables:
-        if name != "alembic_version":
+        if name not in GLOBAL_TABLES - {"tenants"}:
             assert forced and has_policy, name
         assert has_tenant or name in GLOBAL_TABLES, name
 
@@ -63,3 +64,15 @@ async def test_relay_can_read_only_the_outbox(sessions: dict[str, Sessions]) -> 
     with pytest.raises(DBAPIError, match="permission denied"):
         async with sessions["relay"]() as session:
             await session.execute(text("SELECT * FROM product_installs"))
+
+
+async def test_global_tables_are_not_writable_or_readable_by_the_app(
+    sessions: dict[str, Sessions],
+) -> None:
+    for sql in (
+        "SELECT * FROM deletion_log",
+        "INSERT INTO niche_pack_versions (key, version, data) VALUES ('x', 1, '{}')",
+    ):
+        with pytest.raises(DBAPIError, match="permission denied"):
+            async with sessions["app"]() as session:
+                await session.execute(text(sql))

@@ -6,15 +6,26 @@ dependencies = [
     "alembic",
     "asyncpg",
     "celery[redis]",
+    "cryptography>=51.0.1",
     "fastapi",
     "pydantic",
+    "pyjwt[crypto]>=2.15.1",
     "pyyaml",
     "sqlalchemy[asyncio]",
+    "tzdata>=2026.6",
     "uvicorn",
 ]
 
 [dependency-groups]
-dev = ["mypy", "pytest", "pytest-asyncio", "ruff", "types-pyyaml"]
+dev = [
+    "httpx>=0.29.0",
+    "hypothesis>=6.177.3",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "types-pyyaml",
+]
 
 [tool.uv]
 package = false
@@ -39,3 +50,6 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["celery.*", "asyncpg.*"]
 ignore_missing_imports = true
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]
