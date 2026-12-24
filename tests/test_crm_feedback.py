@@ -236,3 +236,15 @@ async def test_events_refused_before_do_not_delay_new_ones(
         await add(crm_world, str(5_000_000_000_000_000 + n))
     await work(crm_world)
     assert len(crm_world.meta.events) == 3
+
+
+async def test_events_that_age_out_in_shadow_mode_raise_no_alarm(
+    crm_world: World, alerts: list[Any]
+) -> None:
+    await add(crm_world)
+    await crm_world.sql("UPDATE product_installs SET mode = 'shadow' WHERE tenant_id = :t")
+    await work(crm_world)
+    await crm_world.sql("UPDATE crm_events SET event_time = now() - interval '8 days'")
+    await work(crm_world)
+    assert await queued(crm_world) == [("new", "expired")]
+    assert alerts == []

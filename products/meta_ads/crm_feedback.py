@@ -97,8 +97,12 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
             )
         ).all()
         may_send = await _may_send(ctx, now)
+        # In shadow mode nothing is meant to be sent, so ageing out is no news.
+        shadow = await session.scalar(
+            text("SELECT mode = 'shadow' FROM product_installs WHERE product_key = 'meta_ads'")
+        )
         qualifies = await _newly_qualifies(ctx, now)
-    if dropped:
+    if dropped and not shadow:
         await alerts.operator(
             "CRM events never reached Meta",
             f"Tenant {tenant_id}: {len(dropped)} were over 7 days old and are dropped.",

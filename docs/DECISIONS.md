@@ -241,3 +241,12 @@ clients. The pack is docs/APP_REVIEW.md.
 - Margin shown to the operator is money paid less AI cost only.
 - Clients choose lead questions from their industry pack only, because scoring reads those keys.
 - Not built: photo upload. Nothing in the ad renderer could use a photo yet.
+
+### Found by auditing those fixes (2026-12-24)
+- A product switched off still records leads and events; only its jobs stop.
+- Lead questions that a score rule reads are required. With this pack that leaves one optional.
+- Refused lead stages are tried after new ones (`crm_events.refused`, meta_ads_0011). A run stops
+  at 40 calls if nothing is accepted, otherwise at 500.
+- A delete engages the tenant stop before pausing; the stop stays if the delete is refused.
+- Stages that age out in shadow mode raise no alert.
+

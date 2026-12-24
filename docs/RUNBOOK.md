@@ -138,11 +138,13 @@ ALTER ROLE platform_console LOGIN PASSWORD '...';
 ## Deleting a business, and switching a product off
 `/operator`, on the client's row. Delete asks for the business name, then whether you checked Ads
 Manager; answer Cancel to have us pause the ads and delete only if Meta confirms. A product
-switched off stops its jobs and events but not running ads: use "Stop one product or ad account".
+switched off stops its jobs, not running ads; leads and events are still recorded. To stop the
+ads: use "Stop one product or ad account".
 
 ## CRM events not arriving
 Stages are held while Meta Ads is in shadow mode, during warm-up, while restricted or stopped.
-They expire after seven days.
+They expire after seven days, with an alert except in shadow mode. Refused stages are
+retried after the others.
 
 ## Letting a new client's ad account go live
 Self-serve setup needs no code change, but live calls still need the account in
