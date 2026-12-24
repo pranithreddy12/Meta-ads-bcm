@@ -178,8 +178,8 @@ async def product_switch(
     body: ProductSwitch,
     console: Sessions = Depends(get_console),
 ) -> None:
-    """Off stops the product's jobs and events for that client, and they cannot turn it back
-    on. Ads already running keep running: use the stop switch for those."""
+    """Off stops the product's jobs for that client, and they cannot turn it back on. Leads and
+    events are still recorded. Ads already running keep running: use the stop switch."""
     async with tenant_session(console, tenant_id) as session:
         found = await session.scalar(
             text(

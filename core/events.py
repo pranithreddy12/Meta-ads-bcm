@@ -46,10 +46,12 @@ async def _deliver(app: Sessions, event: Event, key: str, handler: EventHandler)
     ids = {"t": event.tenant_id, "e": event.id, "c": key}
     try:
         async with tenant_session(app, event.tenant_id) as session:
+            # A product switched off still takes in its events: consumers only record and
+            # queue, and the jobs that act on them do not run. Nothing is lost meanwhile.
             installed = await session.scalar(
                 text(
                     "SELECT 1 FROM product_installs "
-                    "WHERE product_key = :k AND status = 'installed'"
+                    "WHERE product_key = :k AND status IN ('installed', 'off')"
                 ),
                 {"k": key},
             )

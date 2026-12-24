@@ -343,3 +343,24 @@ async def test_live_reader_sends_the_documented_requests() -> None:
     assert seen[2].params["after"] == "c"
     with pytest.raises(ValueError):
         await live.get_lead(token, "../me")
+
+
+@pytest.mark.parametrize("off", ["meta_ads", "followup"])
+async def test_a_lead_that_arrives_while_a_product_is_off_is_kept(world: World, off: str) -> None:
+    async def switch(status: str) -> None:
+        async with world.sessions["admin"]() as session, session.begin():
+            await session.execute(
+                text("UPDATE product_installs SET status = :s WHERE product_key = :k"),
+                {"s": status, "k": off},
+            )
+
+    await switch("off")
+    world.lead()
+    await world.deliver()
+    await world.work()
+    assert len(await world.rows("SELECT 1 FROM leads")) == 1
+    if off == "followup":
+        assert world.mail.sent == []  # off means nothing goes out
+    await switch("installed")
+    await world.work()
+    assert len(world.mail.sent) == 1

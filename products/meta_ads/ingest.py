@@ -72,8 +72,9 @@ async def ingest(app: Sessions, tenant_id: UUID, lead_id: str) -> str:
         ctx = TenantContext(tenant_id, session)
         installed = await session.scalar(
             text(
+                # Switched off stops our jobs, not the ads: their leads still have to land.
                 "SELECT 1 FROM product_installs "
-                "WHERE product_key = 'meta_ads' AND status = 'installed'"
+                "WHERE product_key = 'meta_ads' AND status IN ('installed', 'off')"
             )
         )
         if not installed:
