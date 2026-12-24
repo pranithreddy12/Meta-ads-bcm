@@ -259,3 +259,21 @@ async def test_the_command_line_cannot_share_an_ad_account_either(
     await run("amy")
     with pytest.raises(ValueError, match="ad account"):
         await run("ben")
+
+
+async def test_a_question_that_scoring_needs_cannot_be_left_out(
+    world: World, client: AsyncClient
+) -> None:
+    await world.sql(
+        "INSERT INTO memberships (tenant_id, clerk_user_id, role) VALUES (:t, 'alice', 'owner')"
+    )
+    path = f"/tenants/{world.tenant}/meta-ads/lead-questions"
+    offered = (await client.get(path, headers=auth("alice"))).json()["available"]
+    needed = {q["key"] for q in offered if q.get("required")}
+    assert needed == {"staff_count", "timeline"}
+    for left_out in needed:
+        keys = [q["key"] for q in offered if q["key"] != left_out]
+        reply = await client.put(path, json={"keys": keys}, headers=auth("alice"))
+        assert reply.status_code == 422, left_out
+    reply = await client.put(path, json={"keys": sorted(needed)}, headers=auth("alice"))
+    assert reply.status_code == 204, reply.text

@@ -439,7 +439,10 @@ async def _question_pack(m: Member) -> tuple[niche.NichePack, dict[str, Any]]:
 async def lead_questions(m: Member = MEMBER) -> dict[str, Any]:
     pack, facts = await _question_pack(m)
     return {
-        "available": [{"key": q.key, "label": q.label} for q in pack.form_questions],
+        "available": [
+            {"key": q.key, "label": q.label, "required": q.key in launch.scored(pack)}
+            for q in pack.form_questions
+        ],
         "chosen": [q.key for q in launch.asked(pack, facts)],
     }
 
@@ -454,6 +457,8 @@ async def choose_questions(body: Questions, m: Member = OWNER) -> None:
     offered = {q.key for q in pack.form_questions}
     if len(set(body.keys)) != len(body.keys) or not offered.issuperset(body.keys):
         raise HTTPException(422, "pick up to three different questions from the list")
+    if not launch.scored(pack) <= set(body.keys):
+        raise HTTPException(422, "lead scoring needs the questions marked as required")
     await put_fact("lead_questions", Fact(value=body.keys), m)
 
 

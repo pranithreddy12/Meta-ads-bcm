@@ -66,13 +66,19 @@ def wording(ads: Sequence[Mapping[str, Any]], questions: Sequence[Mapping[str, A
     return " . ".join(parts + [str(q["label"]) for q in questions])
 
 
+def scored(pack: niche.NichePack) -> set[str]:
+    """Questions the score reads. Leave one out and every lead is unscored."""
+    return {str(rule["question"]) for rule in pack.score_rules}
+
+
 def asked(pack: niche.NichePack, facts: dict[str, Any]) -> list[niche.Question]:
     """The questions the client chose from their industry pack, or its first three."""
     offered = {q.key: q for q in pack.form_questions}
     chosen = facts.get("lead_questions")
     keys = chosen if isinstance(chosen, list) else []
     picked = [offered[k] for k in keys if isinstance(k, str) and k in offered]
-    return picked[:3] or pack.form_questions[:3]
+    complete = scored(pack) <= {q.key for q in picked}
+    return picked[:3] if picked and complete else pack.form_questions[:3]
 
 
 async def request(

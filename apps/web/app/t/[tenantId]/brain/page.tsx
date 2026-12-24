@@ -6,7 +6,10 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
 
 type Fact = { key: string; value: unknown; confirmed_at: string | null };
-type Questions = { available: { key: string; label: string }[]; chosen: string[] };
+type Questions = {
+  available: { key: string; label: string; required: boolean }[];
+  chosen: string[];
+};
 // Edited with their own controls below.
 const HIDDEN = ["brand_kit", "lead_questions"];
 
@@ -106,11 +109,18 @@ export default function Brain() {
       {questions && (
         <>
           <h2>Lead form questions</h2>
-          <p>Up to three. New launches ask them.</p>
+          <p>Up to three. New launches ask them. Lead scoring needs the required ones.</p>
           <form
             key={questions.chosen.join()}
             onSubmit={submit(
-              (form) => call(`${base}/meta-ads/lead-questions`, "PUT", { keys: form.getAll("q") }),
+              (form) =>
+                call(`${base}/meta-ads/lead-questions`, "PUT", {
+                  // A disabled box is not sent with the form, so add the required ones.
+                  keys: [
+                    ...questions.available.filter((q) => q.required).map((q) => q.key),
+                    ...form.getAll("q"),
+                  ],
+                }),
               "Questions saved.",
             )}
           >
@@ -120,9 +130,11 @@ export default function Brain() {
                   type="checkbox"
                   name="q"
                   value={q.key}
-                  defaultChecked={questions.chosen.includes(q.key)}
+                  defaultChecked={q.required || questions.chosen.includes(q.key)}
+                  disabled={q.required}
                 />{" "}
                 {q.label}
+                {q.required && " (required)"}
               </label>
             ))}
             <button>Save questions</button>
