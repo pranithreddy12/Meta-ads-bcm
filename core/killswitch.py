@@ -1,6 +1,7 @@
 """Stop switches. Clients set and release their own; only the operator touches the others.
 
-Operator (migrator URL): python -m core.killswitch on|off "<reason>"  (platform-wide)"""
+Operator (migrator URL): python -m core.killswitch on|off "<reason>" [product KEY|account act_ID]
+With no scope it is the whole platform."""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -10,6 +11,7 @@ from sqlalchemy import text
 
 from core import audit
 from core.contract import TenantContext
+from core.db import Sessions
 
 Scope = Literal["tenant", "product", "account"]
 
@@ -61,27 +63,36 @@ async def release(ctx: TenantContext, actor: str, switch_id: UUID) -> bool:
     return released is not None
 
 
-async def _operator(state: str, reason: str) -> None:
-    import os
-
-    from core.db import make_sessions
-
-    async with make_sessions(os.environ["DATABASE_URL_MIGRATOR"])() as session, session.begin():
-        if state == "on":
-            sql = (
-                "INSERT INTO kill_switches (scope, reason, set_by, by_operator) "
-                "VALUES ('global', :r, 'operator', true)"
-            )
-        else:
-            sql = "UPDATE kill_switches SET active = false WHERE scope = 'global' AND :r <> ''"
-        await session.execute(text(sql), {"r": reason})
+async def operator(
+    admin: Sessions, state: str, reason: str, scope: str = "global", target: str = ""
+) -> None:
+    """A switch clients can neither see as theirs nor release."""
+    if state == "on":
+        sql = (
+            "INSERT INTO kill_switches (scope, target, reason, set_by, by_operator) "
+            "VALUES (:s, :target, :r, 'operator', true)"
+        )
+    else:
+        sql = (
+            "UPDATE kill_switches SET active = false WHERE by_operator AND scope = :s "
+            "AND target = :target AND :r <> ''"
+        )
+    async with admin() as session, session.begin():
+        await session.execute(text(sql), {"s": scope, "target": target, "r": reason})
 
 
 if __name__ == "__main__":
     import asyncio
+    import os
     import sys
 
-    _, state, why = sys.argv
-    if state not in ("on", "off"):
-        raise SystemExit('usage: python -m core.killswitch on|off "<reason>"')
-    asyncio.run(_operator(state, why))
+    from core.db import make_sessions
+
+    args = sys.argv[1:]
+    scope, target = (args[2], args[3]) if len(args) == 4 else ("global", "")
+    if len(args) not in (2, 4) or args[0] not in ("on", "off") or (
+        len(args) == 4 and scope not in ("product", "account")
+    ):
+        raise SystemExit('usage: python -m core.killswitch on|off "<reason>" [product|account X]')
+    admin = make_sessions(os.environ["DATABASE_URL_MIGRATOR"])
+    asyncio.run(operator(admin, args[0], args[1], scope, target))

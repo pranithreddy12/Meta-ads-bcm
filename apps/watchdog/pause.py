@@ -1,7 +1,8 @@
 """Pause everything in one tenant's ad account, then read Meta back to see that it happened.
 
-Used by the button (API) and by the watchdog. Like the watchdog, it shares no code with the
-optimiser or the launcher, and it asks no mandate: stopping is the client's right."""
+Used by the button (API) and by the watchdog, for the client's switch and the operator's.
+Like the watchdog, it shares no code with the optimiser or the launcher, and it asks no mandate:
+stopping is always allowed."""
 
 import logging
 from uuid import UUID
@@ -17,12 +18,28 @@ from core.db import Sessions, tenant_session
 log = logging.getLogger(__name__)
 simulated: Guard | None = None  # set by the process entry point
 
-_SINCE_PRESSED = text(
-    "SELECT a.action FROM (SELECT min(created_at) AS at FROM kill_switches WHERE active "
-    "AND scope = 'tenant' AND NOT by_operator) k LEFT JOIN LATERAL (SELECT action FROM audit_log "
-    "WHERE actor = 'pause' AND created_at >= k.at ORDER BY created_at DESC LIMIT 1) a ON true "
-    "WHERE k.at IS NOT NULL"
+# A switch that covers this tenant's Meta ads: its own, or one the operator set on the
+# platform, on this product or on this ad account (:a).
+COVERS = (
+    "active AND NOT (scope = 'product' AND target <> 'meta_ads') "
+    "AND NOT (scope = 'account' AND target <> :a)"
 )
+_OURS = "active AND scope = 'tenant' AND NOT by_operator"
+
+
+def _latest_outcome(moment: str, switches: str) -> str:
+    """The last pause outcome recorded since `moment` of the switches. No row: none is active."""
+    return (
+        f"SELECT a.action FROM (SELECT {moment}(created_at) AS at FROM kill_switches WHERE "
+        f"{switches}) k LEFT JOIN LATERAL (SELECT action FROM audit_log WHERE actor = 'pause' "
+        "AND created_at >= k.at ORDER BY created_at DESC LIMIT 1) a ON true "
+        "WHERE k.at IS NOT NULL"
+    )
+
+
+_SINCE_PRESSED = text(_latest_outcome("min", _OURS))
+# Since the newest switch, so that each new press gets its own record.
+_SINCE_NEWEST = text(_latest_outcome("max", COVERS))
 
 
 async def state(session: AsyncSession) -> str | None:
@@ -77,7 +94,7 @@ async def pause_ads(sessions: Sessions, tenant_id: UUID, guard: Guard | None = N
         log.exception("pause failed for tenant %s", tenant_id)
     action = "pause.failed" if problem else "pause.confirmed"
     async with tenant_session(sessions, tenant_id) as session:
-        row = (await session.execute(_SINCE_PRESSED)).first()
+        row = (await session.execute(_SINCE_NEWEST, {"a": account_id or ""})).first()
         news = bool(paused) or row is None or row.action != action
         if news:
             await audit.record(

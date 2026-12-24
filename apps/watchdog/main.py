@@ -1,7 +1,8 @@
 """Independent spend guard: python -m apps.watchdog.main
 
 Its own process, database role and Meta client. It pauses when spend reaches a mandate cap, when a
-campaign spends far above its usual pace, or when the client has pressed "Pause everything".
+campaign spends far above its usual pace, or when a kill switch covers the account:
+the client's "Pause everything", or the operator's for the platform, this product or the account.
 It never unpauses."""
 
 import asyncio
@@ -16,7 +17,7 @@ import yaml
 from sqlalchemy import text
 
 from apps.watchdog.meta import Guard, LiveGuard, may_write_live
-from apps.watchdog.pause import pause_ads
+from apps.watchdog.pause import COVERS, pause_ads
 from core import alerts, audit, redact, vault
 from core.contract import TenantContext
 from core.db import Sessions, make_sessions, tenant_session
@@ -65,16 +66,18 @@ async def check_tenant(
                 )
             )
         ).first()
+        # None: no switch. True: the client pressed theirs. False: only the operator did.
         stopped = await session.scalar(
             text(
-                "SELECT 1 FROM kill_switches WHERE active AND scope = 'tenant' "
-                "AND NOT by_operator LIMIT 1"
-            )
+                "SELECT bool_or(scope = 'tenant' AND NOT by_operator) FROM kill_switches "
+                f"WHERE {COVERS}"
+            ),
+            {"a": account_id or ""},
         )
         token = await vault.load(ctx, vault.LocalKeys.from_env(), "meta_business")
-    if stopped:  # first, and needing no mandate or spend: nothing may stand in its way
+    if stopped is not None:  # first, needing no mandate or spend: nothing may stand in its way
         await pause_ads(sessions, tenant_id, simulated)
-        return ["client_pause"]
+        return ["client_pause" if stopped else "operator_stop"]
     if not account_id or mandate is None or token is None:
         return []  # nothing is connected or authorised
 
