@@ -254,7 +254,7 @@ async def test_a_difference_from_the_plan_stops_before_anything_is_on(world: Wor
     launch_id = await world.launched()
     await world.run()
     status, error = await world.status(launch_id)
-    assert status == "mismatch" and "daily_budget_minor" in error
+    assert status == "mismatch" and "daily_budget" in error
     assert not world.delivering()
 
 

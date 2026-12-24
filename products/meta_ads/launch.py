@@ -23,7 +23,6 @@ from core.db import Sessions, tenant_session
 from products.meta_ads import compliance, ingest, optimiser, sync
 from products.meta_ads.meta.client import (
     DELIVERS,
-    VERIFY,
     AccountRestricted,
     Kind,
     MetaClient,
@@ -357,6 +356,7 @@ class Run:
                 image = await storage.store().get(spec.pop("image_key"))
                 spec["image_hash"] = await self.client.upload_image(self.account, image)
                 await self.wrote(obj["name"], "image")
+                await self.keep(obj, "image_hash", spec["image_hash"])
             await self.gate()
             meta_id = await self.client.create(self.account, kind, obj["name"], spec)
             await self.wrote(meta_id, f"create {kind}")
@@ -367,14 +367,20 @@ class Run:
             )
         obj["meta_id"] = meta_id
 
+    async def keep(self, obj: dict[str, Any], key: str, value: str) -> None:
+        """Remembered before the object is made: read-back compares against it."""
+        obj["spec"] = {**obj["spec"], key: value}
+        async with tenant_session(self.app, self.tenant_id) as session:
+            await session.execute(
+                text("UPDATE desired_objects SET spec = CAST(:s AS jsonb) WHERE id = :id"),
+                {"s": json.dumps(obj["spec"]), "id": obj["id"]},
+            )
+
     async def verify(self) -> None:
         for obj in self.objects:
             kind = Kind(obj["kind"])
             read = await self.client.get(kind, obj["meta_id"])
-            spec = self.spec(obj)
-            wrong = [k for k in VERIFY.get(kind, ()) if read.details.get(k) != spec[k]]
-            if read.name != obj["name"]:
-                wrong.append("name")
+            wrong = self.client.differences(kind, obj["name"], self.spec(obj), read)
             if wrong:
                 raise Mismatch(f"{kind} {read.id} differs from the plan in: {', '.join(wrong)}")
 

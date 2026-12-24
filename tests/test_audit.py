@@ -462,3 +462,109 @@ async def test_wording_changed_after_the_request_blocks_the_launch(
     status, error = await world.status(launch_id)
     assert status == "blocked" and "category" in error
     assert not world.meta.objects
+
+
+# --- 8: read-back compares everything we send ----------------------------------------------
+
+QUESTION = {"key": "staff_count", "label": "How many staff?", "options": []}
+SPECS: list[tuple[Kind, dict[str, Any]]] = [
+    (Kind.LEAD_FORM, {"questions": [QUESTION], "privacy_url": "https://x/p",
+                      "follow_up_url": "https://x/b", "consent_key": "ok",
+                      "consent_text": "You may email me."}),
+    (Kind.CAMPAIGN, {"objective": "leads", "daily_budget_minor": 5000,
+                     "spend_cap_minor": 700_000, "special_ad_category": "NONE"}),
+    (Kind.AD_SET, {"countries": ["AU"]}),
+    (Kind.CREATIVE, {"primary_text": "Rosters", "headline": "Demo", "description": "See",
+                     "image_key": "k", "image_hash": "abc"}),
+    (Kind.AD, {"creative_id_of": "c"}),
+]
+OPT_OUT = {"enroll_status": "OPT_OUT"}
+
+
+def as_meta_returns_it() -> dict[str, dict[str, Any]]:
+    """What a faithful Meta reads back, in Meta's read-side names, by object id."""
+    return {
+        "1": {"id": "1", "name": "n0", "is_optimized_for_quality": True,
+              "follow_up_action_url": "https://x/b", "privacy_policy_url": "https://x/p",
+              "questions": [
+                  {"type": "FULL_NAME", "key": "full_name", "id": "q1"},
+                  {"type": "EMAIL", "key": "email", "id": "q2"},
+                  {"type": "CUSTOM", "key": "staff_count", "label": "How many staff?"}],
+              "legal_content": {
+                  "privacy_policy": {"url": "https://x/p", "link_text": "Privacy policy"},
+                  "custom_disclaimer": {
+                      "title": "Contact consent", "body": {"text": "You may email me."},
+                      "checkboxes": [{"text": "You may email me.", "key": "ok",
+                                      "is_required": False, "is_checked_by_default": False}]}}},
+        "2": {"id": "2", "name": "n1", "status": "PAUSED", "objective": "OUTCOME_LEADS",
+              "buying_type": "AUCTION", "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+              "daily_budget": "5000", "spend_cap": "700000", "special_ad_categories": []},
+        "3": {"id": "3", "name": "n2", "status": "PAUSED", "campaign_id": "2",
+              "optimization_goal": "LEAD_GENERATION", "billing_event": "IMPRESSIONS",
+              "destination_type": "ON_AD", "promoted_object": {"page_id": "77"},
+              "targeting": {"geo_locations": {"countries": ["AU"],
+                                              "location_types": ["home", "recent"]},
+                            "age_min": 18, "age_max": 65,
+                            "targeting_automation": {"advantage_audience": 1}}},
+        "4": {"id": "4", "name": "n3",
+              "object_story_spec": {"page_id": "77", "link_data": {
+                  "message": "Rosters", "name": "Demo", "description": "See",
+                  "image_hash": "abc", "link": "https://fb.me/",
+                  "call_to_action": {"type": "SIGN_UP", "value": {"lead_gen_form_id": "1"}}}},
+              "degrees_of_freedom_spec": {"creative_features_spec": {
+                  f: OPT_OUT for f in ("add_text_overlay", "adapt_to_placement",
+                                       "description_automation", "inline_comment",
+                                       "product_extensions")}}},
+        "5": {"id": "5", "name": "n4", "status": "PAUSED", "adset_id": "3",
+              "creative": {"id": "4"}},
+    }
+
+
+async def read_back(replies: dict[str, dict[str, Any]]) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=replies[request.url.path.rsplit("/", 1)[1]])
+
+    client = LiveMeta(Secret(FAKE), "77", httpx.MockTransport(answer))
+    run = launch.Run(None, uuid4(), {"account_id": "act_1"}, client)  # type: ignore[arg-type]
+    run.objects = [
+        {"seq": i, "kind": kind.value, "name": f"n{i}", "spec": spec, "meta_id": str(i + 1)}
+        for i, (kind, spec) in enumerate(SPECS)
+    ]
+    await run.verify()
+
+
+async def test_a_faithful_read_back_passes() -> None:
+    await read_back(as_meta_returns_it())
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("1.follow_up_action_url", "https://evil.example"),
+        ("1.questions.2.label", "Something else?"),
+        ("1.legal_content.custom_disclaimer.checkboxes.0.is_checked_by_default", True),
+        ("2.bid_strategy", "COST_CAP"),
+        ("2.spend_cap", None),
+        ("3.targeting.age_min", 25),
+        ("3.targeting.geo_locations.cities", [{"key": "1"}]),
+        ("3.targeting.flexible_spec", [{}]),
+        ("3.promoted_object.page_id", "88"),
+        ("4.object_story_spec.link_data.message", "Guaranteed results"),
+        ("4.object_story_spec.link_data.image_hash", "other"),
+        ("4.degrees_of_freedom_spec.creative_features_spec.product_extensions",
+         {"enroll_status": "OPT_IN"}),
+        ("5.creative.id", "9"),
+    ],
+)
+async def test_any_changed_field_stops_activation(path: str, value: Any) -> None:
+    replies: Any = as_meta_returns_it()
+    *steps, last = path.split(".")
+    at = replies
+    for step in steps:
+        at = at[int(step) if isinstance(at, list) else step]
+    if value is None:
+        del at[last]
+    else:
+        at[last] = value
+    with pytest.raises(launch.Mismatch):
+        await read_back(replies)

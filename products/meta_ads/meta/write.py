@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from core.vault import Secret
+from products.meta_ads.meta import readback
 from products.meta_ads.meta.account import act
 from products.meta_ads.meta.client import (
     AccountRestricted,
@@ -36,11 +37,14 @@ EDGES = {
     Kind.AD: "ads",
 }
 READ = {
-    Kind.LEAD_FORM: "id,name",
-    Kind.CAMPAIGN: "id,name,status,daily_budget,spend_cap,objective,special_ad_categories",
-    Kind.AD_SET: "id,name,status,campaign_id,targeting",
-    Kind.CREATIVE: "id,name",
-    Kind.AD: "id,name,status,adset_id",
+    Kind.LEAD_FORM: "id,name,questions,is_optimized_for_quality,follow_up_action_url,"
+    "privacy_policy_url,legal_content",
+    Kind.CAMPAIGN: "id,name,status,objective,buying_type,bid_strategy,daily_budget,spend_cap,"
+    "special_ad_categories",
+    Kind.AD_SET: "id,name,status,campaign_id,optimization_goal,billing_event,destination_type,"
+    "promoted_object,targeting",
+    Kind.CREATIVE: "id,name,object_story_spec,degrees_of_freedom_spec",
+    Kind.AD: "id,name,status,adset_id,creative",
 }
 OBJECTIVE = {"leads": "OUTCOME_LEADS"}
 # Meta must not rewrite or add to an ad that was checked against the claims ledger.
@@ -242,7 +246,12 @@ class LiveMeta:
         elif kind is Kind.AD:
             details = {"ad_set_id": o.get("adset_id")}
         status = Status.ACTIVE if o.get("status") == "ACTIVE" else Status.PAUSED
-        return MetaObject(str(o["id"]), kind, str(o["name"]), status, details)
+        return MetaObject(str(o["id"]), kind, str(o["name"]), status, details, o)
+
+    def differences(
+        self, kind: Kind, name: str, spec: Mapping[str, Any], read: MetaObject
+    ) -> list[str]:
+        return readback.differences(kind, payload(kind, name, spec, self.page_id), read.raw)
 
     async def set_status(self, object_id: str, status: Status) -> None:
         await self._post(_number(object_id), {"status": status.value.upper()})

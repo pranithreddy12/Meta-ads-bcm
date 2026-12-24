@@ -6,6 +6,7 @@ from dataclasses import replace
 from enum import StrEnum
 from typing import Any
 
+from products.meta_ads.meta import readback
 from products.meta_ads.meta.account import AdObject
 from products.meta_ads.meta.client import (
     DELIVERS,
@@ -18,7 +19,10 @@ from products.meta_ads.meta.client import (
     RateLimited,
     Status,
 )
+from products.meta_ads.meta.write import payload
 from simulator.account import SimulatedAccount
+
+PAGE = "0"  # the simulator has one Page and does not check which
 
 
 class Fault(StrEnum):
@@ -74,7 +78,8 @@ class SimulatedMeta:
     ) -> str:
         fault = self._write(account_id)
         keep = {k: spec[k] for k in VERIFY.get(kind, ())}
-        obj = MetaObject(str(len(self.objects) + 1), kind, name, Status.PAUSED, keep)
+        raw = readback.expected(kind, payload(kind, name, spec, PAGE))
+        obj = MetaObject(str(len(self.objects) + 1), kind, name, Status.PAUSED, keep, raw)
         self.objects[obj.id], self.owner[obj.id] = obj, account_id
         self._show(obj)
         if fault is Fault.TIMEOUT_AFTER_SUCCESS:
@@ -96,7 +101,11 @@ class SimulatedMeta:
         if seen.daily_budget is not None:
             details["daily_budget_minor"] = seen.daily_budget
         status = Status.ACTIVE if seen.status == "ACTIVE" else Status.PAUSED
-        return MetaObject(object_id, Kind(seen.kind), seen.name, status, details)
+        raw = dict(obj.raw) if obj else {}
+        raw["name"] = seen.name
+        if seen.daily_budget is not None:
+            raw["daily_budget"] = str(seen.daily_budget)
+        return MetaObject(object_id, Kind(seen.kind), seen.name, status, details, raw)
 
     def _change(self, object_id: str, **changes: Any) -> None:
         obj = self._current(object_id)
@@ -127,6 +136,11 @@ class SimulatedMeta:
             for o in self.objects.values()
             if (self.owner[o.id], o.kind, o.name) == (account_id, kind, name)
         ]
+
+    def differences(
+        self, kind: Kind, name: str, spec: Mapping[str, Any], read: MetaObject
+    ) -> list[str]:
+        return readback.differences(kind, payload(kind, name, spec, PAGE), read.raw)
 
     async def set_status(self, object_id: str, status: Status) -> None:
         self._change(object_id, status=status)
