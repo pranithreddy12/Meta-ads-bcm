@@ -12,11 +12,12 @@ import pytest
 from sqlalchemy import text
 
 from apps.set_mode import set_mode
-from core.contract import CheckResult
+from core.contract import CheckResult, TenantContext
+from core.db import tenant_session
 from core.vault import Secret
-from products.meta_ads import preflight
+from products.meta_ads import launch, preflight
 from products.meta_ads.meta.account import AdObject, Insight
-from products.meta_ads.meta.client import Kind, MetaError
+from products.meta_ads.meta.client import Kind, MetaError, Status
 from products.meta_ads.meta.write import LiveMeta
 from simulator.meta import Fault
 from tests.test_ads import World as AdsWorld
@@ -333,3 +334,56 @@ async def test_moving_to_shadow_needs_no_preflight(
         with pytest.raises((ValueError, httpx.HTTPError)):
             await set_mode(admin, app, world.tenant, up)
     assert await world.sql("SELECT mode FROM product_installs") == [("shadow",)]
+
+# --- the commands behind live test stages A and C ------------------------------------------
+
+
+async def test_stage_a_reads_everything_and_writes_nothing(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from apps import live_test
+
+    writes = world.meta.writes
+    await live_test.check(world.sessions["app"], world.tenant)
+    said = capsys.readouterr().out
+    for name in ("token_and_permissions", "asset_roles", "currency_timezone", "spend this month"):
+        assert name in said
+    assert world.meta.writes == writes
+
+
+async def test_stage_c_creates_paused_compares_and_deletes(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from apps import live_test
+
+    switched: list[Status] = []
+    change = world.meta.set_status
+
+    async def watched(object_id: str, status: Status) -> None:
+        switched.append(status)
+        await change(object_id, status)
+
+    world.meta.set_status = watched  # type: ignore[method-assign]
+    await live_test.paused(world.sessions["app"], world.tenant, await world.plan(), 5000)
+    said = capsys.readouterr().out
+    assert said.count("matches") == 7 and "deleted" in said
+    assert switched == [] and world.made(Kind.CAMPAIGN) == []
+    [(status, error)] = await world.sql("SELECT status, error FROM launches")
+    assert (status, error) == ("blocked", "live test: created paused, compared, deleted")
+    await world.run()  # the worker's job must not pick it up and switch it on
+    assert not world.delivering()
+
+
+async def test_nothing_is_left_behind_by_stage_c(world: World, alerts: list[Any]) -> None:
+    from apps import live_test
+    from products.meta_ads import spend_caps
+
+    await live_test.paused(world.sessions["app"], world.tenant, await world.plan(), 5000)
+    [(launch_id,)] = await world.sql("SELECT id FROM launches")
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        ctx = TenantContext(world.tenant, session)
+        assert not await launch.retry(ctx, launch_id, "alice"), "it could be switched on"
+        results = await preflight.run(ctx)
+    assert [r.name for r in results if not r.ok] == []
+    await spend_caps.run(world.sessions["app"], world.tenant)
+    assert not alerts

@@ -148,6 +148,21 @@ class SimulatedMeta(SimulatedChecks):
         rows = sum(r.spend for r in self.account.rows if r.campaign_id == object_id)
         return self.account.lifetime.get(object_id, rows)
 
+    async def delete(self, object_id: str) -> None:
+        self._write(self.owner.get(object_id, ""))
+        gone = {object_id}
+        for _ in range(2):  # ad sets, then their ads
+            gone |= {
+                o.id
+                for o in self.objects.values()
+                if {o.details.get("campaign_id"), o.details.get("ad_set_id")} & gone
+            }
+        for i in gone:
+            if self.objects[i].kind in DELIVERS:
+                del self.objects[i]
+                if self.account:
+                    self.account.things.pop(i, None)
+
     async def find(self, account_id: str, kind: Kind, name: str) -> list[str]:
         return [
             o.id

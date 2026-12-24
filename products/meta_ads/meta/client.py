@@ -83,6 +83,10 @@ class MetaClient(Protocol):
 
     async def set_budget(self, object_id: str, daily_budget_minor: int) -> None: ...
 
+    async def delete(self, object_id: str) -> None:
+        """A campaign takes its ad sets and ads with it."""
+        ...
+
     async def set_spend_cap(self, object_id: str, spend_cap_minor: int) -> None: ...
 
     async def lifetime_spend(self, object_id: str, currency: str) -> int:

@@ -562,7 +562,8 @@ async def retry(ctx: TenantContext, launch_id: UUID, user: str) -> bool:
     account = await ctx.session.scalar(
         text(
             "UPDATE launches SET status = 'requested', error = NULL, not_before = now() "
-            "WHERE id = :id AND status IN ('blocked', 'mismatch', 'failed') AND NOT EXISTS "
+            "WHERE id = :id AND status IN ('blocked', 'mismatch', 'failed') "
+            "AND approved_by <> 'live test' AND NOT EXISTS "  # a test is never switched on
             "(SELECT FROM launches o WHERE o.plan_id = launches.plan_id AND o.id <> :id "
             "AND o.status IN ('requested', 'live')) RETURNING account_id"
         ),

@@ -274,3 +274,6 @@ class LiveMeta(Checks):
         except httpx.HTTPError as error:
             raise MetaError(f"could not read spend: {type(error).__name__}") from error
         return sum(to_minor(r["spend"], currency) for r in rows)
+
+    async def delete(self, object_id: str) -> None:
+        await self._post(_number(object_id), {"status": "DELETED"})
