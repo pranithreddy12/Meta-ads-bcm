@@ -14,14 +14,25 @@ UPDATE outbox SET published_at = NULL WHERE id = '<event_id>';
 ## Migrations
 Forward only. `python -m core.migrate` applies core and every product.
 
-## Stop everything (platform-wide)
-With `DATABASE_URL_MIGRATOR` set. Clients cannot release this switch.
+## Operator kill switches
+With `DATABASE_URL_MIGRATOR` set. Clients cannot release these. The watchdog pauses every
+campaign in each covered ad account at its next check (15 minutes), reads back, and emails you
+if a pause is not confirmed. It never unpauses: after `off`, a person restarts campaigns.
 
 ```powershell
 uv run python -m core.killswitch on "reason"
+uv run python -m core.killswitch on "reason" product meta_ads
+uv run python -m core.killswitch on "reason" account act_123
 uv run python -m core.killswitch off "reason"
 ```
-The policy engine checks switches on each write. Pauses are still allowed.
+`off` releases only the same scope (add `product ...` or `account ...` to release those).
+
+## Spend caps and the reserve
+Each campaign's Meta cap is its lifetime spend plus its share of what the month still allows.
+It is set again each month and when a campaign, budget or mandate changes; a failure keeps the
+old cap and emails you. A reserve (`report_lag_hours`, `check_minutes` in `config/policy.yaml`
+and `config/watchdog.yaml`) is held back, so a mandate needs, per 1 of daily budget, at least
+1.8 daily, 14.1 weekly and 36.8 monthly.
 
 ## Rotate the vault key
 Add a new id to `VAULT_KEYS`, point `VAULT_KEY_ID` at it, restart. Keep old ids: existing

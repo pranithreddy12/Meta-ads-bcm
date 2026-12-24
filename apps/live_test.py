@@ -46,6 +46,8 @@ async def paused(app: Sessions, tenant_id: UUID, plan_id: UUID, budget: int) -> 
         conn = await ingest.connection(ctx)
         if conn is None:
             raise SystemExit("Meta is not connected")
+        if failed := preflight.failures(await preflight.run(ctx)):  # as a launch would
+            raise SystemExit(failed)
         launch_id = await launch.request(ctx, plan_id, budget, "live test")
         # Out of the worker's reach in the same transaction: its job would switch it on.
         row = (

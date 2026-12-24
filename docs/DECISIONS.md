@@ -166,3 +166,15 @@ Choices made while fixing, each open to the owner:
 - Budgets of campaigns we paused are not counted against the caps; their spend is.
 - With Meta overspending past its own allowances and reporting a day late, caps are
   overshot by up to what can be spent unseen. Nothing in software prevents that.
+
+### Before the live test, 2026-12-24 (open to the owner)
+
+- An operator kill switch pauses every campaign in the covered ad account, the client's own
+  included, as the client's own "Pause everything" and the cap stops do.
+- A day of reporting delay is assumed [A]. Today's cap holds back only the 15 minutes between
+  checks, so within one day a late report can still mean an overshoot.
+- The reserve raises the smallest mandate: weekly 14.1 and monthly 36.8 times the daily budget.
+- An approved pause or budget cut no longer expires. A raise never replaces an open one.
+- Moving to shadow skips preflight and does not restart a stopped write queue.
+- Meta spend caps are not updated in shadow mode; the old cap stays.
+
