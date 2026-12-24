@@ -85,3 +85,27 @@ The owner approves or rejects changes on the dashboard (`GET/POST .../meta-ads/c
 
 After three errors the account's write queue stops. Fix the cause, then run
 `python -m apps.set_mode TENANT_ID MODE`, which restarts it.
+
+## Alerts to the operator
+
+Set `OPERATOR_EMAIL` and the SMTP settings on the API, worker and watchdog. Check delivery
+with `python -m core.alerts`; it exits non-zero if nothing was sent. An alert is also logged
+as `ALERT` when it cannot be emailed.
+
+## Preflight, warm-up, health, rejected ads
+
+A blocked launch or a refused `apps.set_mode` names each failed check as `preflight:<name>`.
+A check with no answer fails. `test_lead` needs one Meta test lead whose follow-up was sent.
+`apps.set_mode` needs `DATABASE_URL` as well as `DATABASE_URL_MIGRATOR`, and the vault keys.
+
+A new ad account is read-only for 3 days (`warmup_days` in `config/policy.yaml`). The worker
+checks token and account health daily, and looks for rejected ads every 15 minutes.
+
+## Upgrading to the audit fixes
+
+    uv run python -m core.migrate     # core_0006, meta_ads_0005 and 0006
+    uv run python -m core.niche       # niche pack version 2: stable question keys
+    uv run python -m apps.scrub       # removes anything secret already stored
+
+Restart the API, worker and watchdog. `core_0006` or `meta_ads_0006` failing means a row
+already points at another tenant's row: stop and investigate, do not delete it blindly.

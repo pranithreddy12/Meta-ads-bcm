@@ -150,3 +150,19 @@ Unverified against a real account (official pages did not settle them):
   simulation that injected no failures.
 
 Phase 7 is not started. No live write to Meta until the owner approves.
+
+### Fixed on 2026-12-24 (phases stay reopened until the owner closes them)
+
+Choices made while fixing, each open to the owner:
+
+- A campaign's Meta spend cap is one month's mandate cap, and Meta counts it over the
+  campaign's whole life: after spending that once, the campaign stops for good.
+- Preflight runs before every mode change, including a move down to shadow. "Pause
+  everything" never depends on it.
+- A rejected ad is rewritten once. Under a supervised mandate it goes to the operator
+  instead, because nobody has approved the new words.
+- Nothing is written for 3 days after an ad account is connected. A launch asked for in
+  that time is blocked and has to be asked for again.
+- Budgets of campaigns we paused are not counted against the caps; their spend is.
+- With Meta overspending past its own allowances and reporting a day late, caps are
+  overshot by up to what can be spent unseen. Nothing in software prevents that.

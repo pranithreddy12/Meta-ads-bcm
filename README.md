@@ -11,6 +11,8 @@ the write. The 90-day simulation runs with 3 clients in `pytest`; for the gate:
 
     SIM_TENANTS=50 uv run pytest -s tests/test_simulation.py
 
+Alerts, preflight, the warm-up and the upgrade steps: `docs/RUNBOOK.md`.
+
 ## Phase 5: launcher and reconciler
 
 An owner turns a ready plan into ads with `POST /tenants/{id}/meta-ads/launches`

@@ -82,3 +82,9 @@ You would publish 8 of 10 ads unedited.
    country codes.
 5. Launch with a small daily budget, then pause it in Ads Manager and check that the
    reconciler reports it within 15 minutes.
+
+## Before the first launch
+
+Preflight blocks until these hold: the Page is published, its lead ad terms are accepted, the
+ad account has a payment method, the token has every permission above, and one test lead
+(Meta's Lead Ads testing tool) has reached the CRM and been answered.
