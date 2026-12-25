@@ -88,3 +88,18 @@ async def test_a_restricted_account_is_told_once_a_day(client: Client) -> None:
     await launch.freeze(client.sessions["app"], client.tenant, "act_1")
     await launch.freeze(client.sessions["app"], client.tenant, "act_1")
     assert await client.tell() == ["Meta restricted your ad account"]
+
+
+async def test_the_weekly_report_gives_the_numbers_once(client: Client) -> None:
+    app, tenant = client.sessions["app"], client.tenant
+    await notify.report(app, tenant)
+    assert client.out.sent == []  # a quiet week sends nothing
+    await client.sql(
+        "INSERT INTO insights_daily (tenant_id, account_id, ad_id, campaign_id, date, spend, impressions, frequency, actions) "
+        "VALUES (:t, 'act_1', '1', '2', current_date, 12345, 10, 1, '{}')"
+    )
+    await notify.report(app, tenant)
+    await notify.report(app, tenant)
+    [message] = client.out.sent
+    assert message.subject == "Your week: 0 leads"
+    assert "123.45" in message.body and "Leads: 0" in message.body

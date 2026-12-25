@@ -9,7 +9,9 @@ from uuid import UUID
 from sqlalchemy import text
 
 from core import audit, email
+from core.contract import TenantContext
 from core.db import Sessions, tenant_session
+from products.meta_ads import dashboard
 
 mailer: email.Mailer | None = None  # tests replace it; otherwise chosen from the environment
 
@@ -79,3 +81,40 @@ async def tell(app: Sessions, tenant_id: UUID) -> None:
             return  # no address yet
         async with tenant_session(app, tenant_id) as session:
             await audit.record(session, tenant_id, "launcher", "client.told", row.id)
+
+
+async def report(app: Sessions, tenant_id: UUID) -> None:
+    """The week in plain words, over our own numbers. Nothing is sent for a week with none."""
+    async with tenant_session(app, tenant_id) as session:
+        sent = await session.scalar(
+            text(
+                "SELECT 1 FROM audit_log WHERE action = 'client.report' "
+                "AND created_at > now() - interval '6 days 12 hours'"
+            )
+        )
+        if sent:
+            return
+        week = await dashboard.summary(TenantContext(tenant_id, session), 7)
+    if not (week["spend"] or week["leads"]):
+        return
+
+    def money(minor: int | None) -> str:
+        return "none yet" if minor is None else f"{week['currency']} {minor / 100:,.2f}"
+
+    done = [f"- {a['reason']}" for a in week["activity"] if a["reason"]][:10]
+    body = "\n".join(
+        [
+            "The last 7 days:",
+            f"Spend: {money(week['spend'])}",
+            f"Leads: {week['leads']}",
+            f"Qualified leads: {week['qualified']}",
+            f"Bookings: {week['bookings']}",
+            f"Cost per qualified lead: {money(week['cost_per_qualified'])}",
+            "",
+            "What Autopilot did or suggested:",
+            *(done or ["- Nothing needed changing."]),
+        ]
+    )
+    if await send(app, tenant_id, f"Your week: {week['leads']} leads", body):
+        async with tenant_session(app, tenant_id) as session:
+            await audit.record(session, tenant_id, "launcher", "client.report", "week")

@@ -42,6 +42,7 @@ class MetaAds:
             JobSpec("crm_events", timedelta(hours=1), crm_feedback.run),
             JobSpec("pending_logins", timedelta(hours=1), ingest.forget_pending_logins),
             JobSpec("tell_client", timedelta(minutes=5), notify.tell),
+            JobSpec("weekly_report", timedelta(days=1), notify.report),
             JobSpec("spend_caps", timedelta(hours=1), spend_caps.run),
         ]
 
