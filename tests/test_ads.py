@@ -359,3 +359,25 @@ async def test_live_account_reader_parses_documented_fields() -> None:
     assert (row.spend, row.impressions) == (533_950, 361_324)
     with pytest.raises(ValueError):
         to_minor("1", "JPY")
+
+
+def test_ads_are_judged_by_qualified_leads_once_there_are_enough() -> None:
+    ads = [
+        rules.Ad("cheap", True, 5 * T, 10, 1),  # cheap leads, few of them any good
+        rules.Ad("dear", True, 5 * T, 5, 5),  # fewer leads, all qualified
+        rules.Ad("best", True, 5 * T, 8, 6),
+        rules.Ad("fine", True, 5 * T, 8, 6),
+    ]
+    young = campaign(age_days=1, ads=ads)
+    assert [(p.rule, p.target) for p in rules.propose(young, T, TH)] == [("weak_ad", "cheap")]
+    few = [replace(a, qualified=min(a.qualified, 1)) for a in ads]
+    assert found(replace(young, ads=few)) == []  # too few to rank by: cost per lead decides
+
+
+def test_the_worst_ad_goes_first_when_only_one_may() -> None:
+    ads = [
+        rules.Ad("poor", True, 5 * T, 8, 2),
+        rules.Ad("worst", True, 5 * T, 8, 0),
+        rules.Ad("good", True, 5 * T, 8, 12),
+    ]
+    assert [p.target for p in rules.propose(campaign(age_days=1, ads=ads), T, TH)] == ["worst"]

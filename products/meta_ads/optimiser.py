@@ -166,6 +166,7 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
                         a.effective_status == "ACTIVE",
                         sum(r.spend for r in rows if r.ad_id == a.meta_id),
                         sum(x.leads for x in mine if x.ad == a.meta_id),
+                        sum(x.qualified for x in mine if x.ad == a.meta_id),
                     )
                     for a in ads
                 ],

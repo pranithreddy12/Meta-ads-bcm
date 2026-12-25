@@ -22,6 +22,7 @@ class Thresholds(BaseModel):
     fatigue_rise: float
     quality_drop: float
     quality_min_leads: int
+    rank_min_qualified: int
     approval_hours: int = 24
 
 
@@ -47,6 +48,7 @@ class Ad:
     active: bool
     spend: int
     leads: int
+    qualified: int = 0
 
 
 @dataclass(frozen=True)
@@ -101,20 +103,35 @@ def propose(c: Campaign, target_cpl: int | None, th: Thresholds) -> list[Proposa
         return found
 
     remaining = sum(a.active for a in c.ads)
-    for ad in c.ads:
+    # With enough qualified leads, ads are ranked by what a qualified one costs.
+    qualified = sum(a.qualified for a in c.ads)
+    typical = (
+        sum(a.spend for a in c.ads) / qualified if qualified >= th.rank_min_qualified else None
+    )
+
+    def cost(ad: Ad) -> float:
+        per = ad.qualified if typical else ad.leads
+        return ad.spend / per if per else float("inf")
+
+    for ad in sorted(c.ads, key=cost, reverse=True):  # the worst first: two ads must stay
         if not ad.active:
             continue
         if ad.leads == 0 and ad.spend >= th.dead_ad_t * target_cpl:
             add("dead_ad", ad.id, "pause", f"Spent {_money(ad.spend)} with no leads.")
             remaining -= 1
-        elif (
-            ad.leads
-            and ad.spend >= th.weak_ad_spend_t * target_cpl
-            and ad.spend / ad.leads > th.weak_ad_cpl_t * target_cpl
-            and remaining - 1 >= 2
-        ):
-            add("weak_ad", ad.id, "pause", f"Each lead cost {_money(ad.spend / ad.leads)}.")
-            remaining -= 1
+            continue
+        if ad.spend < th.weak_ad_spend_t * target_cpl or remaining - 1 < 2:
+            continue
+        if typical and ad.leads >= th.quality_min_leads:
+            if cost(ad) <= th.weak_ad_cpl_t * typical:
+                continue
+            why = f"{ad.qualified} of {ad.leads} leads qualified, far fewer than other ads get."
+        else:
+            if not ad.leads or ad.spend / ad.leads <= th.weak_ad_cpl_t * target_cpl:
+                continue
+            why = f"Each lead cost {_money(ad.spend / ad.leads)}."
+        add("weak_ad", ad.id, "pause", why)
+        remaining -= 1
 
     if frozen(c, th):
         return found

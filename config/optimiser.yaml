@@ -12,4 +12,5 @@ step_pct: 20
 fatigue_rise: 1.3
 quality_drop: 0.5
 quality_min_leads: 5
+rank_min_qualified: 10  # qualified leads in a campaign before ads are ranked by them
 approval_hours: 24  # a supervised change nobody clicks is dropped
