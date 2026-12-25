@@ -494,6 +494,16 @@ async def failed_write(app: Sessions, tenant_id: UUID, account: str) -> bool:
 async def freeze(app: Sessions, tenant_id: UUID, account: str) -> None:
     """Meta restricted the account: no more writes, and a person is told."""
     await count_error(app, tenant_id, account, policy.load_config().max_consecutive_errors)
+    async with tenant_session(app, tenant_id) as session:
+        told = await session.scalar(
+            text(
+                "SELECT 1 FROM audit_log WHERE action = 'account.restricted' AND target = :a "
+                "AND created_at > now() - interval '1 day'"
+            ),
+            {"a": account},
+        )
+        if not told:
+            await audit.record(session, tenant_id, "launcher", "account.restricted", account)
     await alerts.operator(
         "Ad account restricted", f"Tenant {tenant_id}, account {account}: writes are frozen."
     )

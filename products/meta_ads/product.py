@@ -10,6 +10,7 @@ from products.meta_ads import (
     generate,
     ingest,
     launch,
+    notify,
     optimiser,
     preflight,
     reconcile,
@@ -40,6 +41,7 @@ class MetaAds:
             JobSpec("rejections", timedelta(minutes=15), rejected.run),
             JobSpec("crm_events", timedelta(hours=1), crm_feedback.run),
             JobSpec("pending_logins", timedelta(hours=1), ingest.forget_pending_logins),
+            JobSpec("tell_client", timedelta(minutes=5), notify.tell),
             JobSpec("spend_caps", timedelta(hours=1), spend_caps.run),
         ]
 
