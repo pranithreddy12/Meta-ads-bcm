@@ -3,6 +3,9 @@
 import pytest
 
 from apps.set_mode import set_mode
+from core.contract import TenantContext
+from core.db import tenant_session
+from products.meta_ads import optimiser
 
 from .test_launch import World, world  # noqa: F401  (fixture)
 
@@ -40,3 +43,10 @@ async def test_autopilot_waits_for_rejected_ads(world: World) -> None:  # noqa: 
 async def test_the_other_modes_need_none_of_it(world: World) -> None:  # noqa: F811
     await world.sql("DELETE FROM messages WHERE id IN (SELECT id FROM messages LIMIT 3)")
     await move(world, "shadow", reviewed=False)
+
+
+async def test_tired_ads_get_one_new_batch(world: World) -> None:  # noqa: F811
+    for _ in range(2):
+        async with tenant_session(world.sessions["app"], world.tenant) as session:
+            await optimiser.new_batch(TenantContext(world.tenant, session))
+    assert await world.sql("SELECT status, ads FROM ad_plans") == [("requested", 4)]

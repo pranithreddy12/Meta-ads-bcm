@@ -250,3 +250,17 @@ clients. The pack is docs/APP_REVIEW.md.
 - A delete engages the tenant stop before pausing; the stop stays if the delete is refused.
 - Stages that age out in shadow mode raise no alert.
 
+
+## Leftover items (2026-12-25)
+
+Built, replacing the older "not built" notes above:
+- The client is emailed when ads are paused or the account is restricted, and gets a weekly
+  report of their own numbers. The report is composed by code, not written by AI.
+- Autopilot needs preflight, 10 Meta leads followed up, no rejected ad, and the operator's
+  confirmation that the decision log was reviewed.
+- With 10 or more qualified leads in a campaign, weak ads are judged by cost per qualified lead.
+- Fatigue asks for a new batch of ads (not in shadow mode, one per 14 days). Launching it is
+  still a click.
+
+Still to build: stopping ads when a link breaks, recording support hours and message cost,
+photo upload and photos in ads, sending a test lead from the app.

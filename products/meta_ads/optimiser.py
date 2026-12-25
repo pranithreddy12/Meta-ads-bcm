@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from core import policy
+from core import audit, policy
 from core.contract import ActionKind, Allowed, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import rules
@@ -175,6 +175,20 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
     return found
 
 
+async def new_batch(ctx: TenantContext) -> None:
+    """Tired ads get new ones written. At most one batch in 14 days; launching it stays a click."""
+    made = await ctx.session.scalar(
+        text(
+            "INSERT INTO ad_plans (tenant_id, ads) SELECT :t, 4 WHERE NOT EXISTS (SELECT FROM "
+            "ad_plans WHERE status IN ('requested', 'working') "
+            "OR created_at > now() - interval '14 days') RETURNING id"
+        ),
+        {"t": ctx.tenant_id},
+    )
+    if made:
+        await audit.record(ctx.session, ctx.tenant_id, "optimiser", "ads.requested", str(made))
+
+
 async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
     from products.meta_ads import changes  # it needs snapshot() from here
 
@@ -249,6 +263,9 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
                         "mode": mode,
                     },
                 )
+                # Shadow writes nothing, not even a request for new copy (it costs AI budget).
+                if p.rule == "fatigue" and decision_id and mode in ("supervised", "autopilot"):
+                    await new_batch(ctx)
                 if queued and decision_id:
                     assert mode
                     expires = now + timedelta(hours=thresholds.approval_hours)
