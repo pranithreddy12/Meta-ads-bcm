@@ -102,7 +102,7 @@ class Client:
         )
         await test_lead_followed_up(w.sql)
         self.use()  # preflight asks this tenant's Meta
-        await set_mode(sessions["admin"], sessions["app"], w.tenant, "autopilot")
+        await set_mode(sessions["admin"], sessions["app"], w.tenant, "autopilot", reviewed=True)
         await w.sql(
             "UPDATE product_installs SET settings = CAST(:s AS jsonb) WHERE tenant_id = :t",
             s=json.dumps({"target_cpl_minor": TARGET, "offer": "demo", "locations": ["AU"]}),

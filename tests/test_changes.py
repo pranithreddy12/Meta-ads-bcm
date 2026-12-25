@@ -178,7 +178,9 @@ async def test_three_errors_stop_raises_until_the_operator_looks(world: World) -
     blocked = await propose(world, campaign, "autopilot")
     await go(world, 60)
     assert "queue_stopped" in (await state(world, blocked))[1]
-    await set_mode(world.sessions["admin"], world.sessions["app"], world.tenant, "autopilot")
+    await set_mode(
+        world.sessions["admin"], world.sessions["app"], world.tenant, "autopilot", reviewed=True
+    )
     again = await propose(world, campaign, "autopilot")
     await go(world, 80)
     assert (await state(world, again))[0] == "applied"

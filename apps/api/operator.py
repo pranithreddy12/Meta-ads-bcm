@@ -77,6 +77,7 @@ async def kill_switch(body: Switch, console: Sessions = Depends(get_console)) ->
 
 class Mode(BaseModel):
     mode: Literal["shadow", "supervised", "autopilot"]
+    reviewed: bool = False  # the operator has read the decision log; autopilot needs it
 
 
 @router.post("/tenants/{tenant_id}/mode", status_code=204)
@@ -88,7 +89,7 @@ async def mode(
     console: Sessions = Depends(get_console),
 ) -> None:
     try:
-        await set_mode(console, sessions, tenant_id, body.mode, user)
+        await set_mode(console, sessions, tenant_id, body.mode, user, body.reviewed)
     except (ValueError, ingest.NotAllowed) as error:
         raise HTTPException(409, str(error)) from error
 

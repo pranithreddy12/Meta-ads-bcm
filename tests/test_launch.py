@@ -128,6 +128,18 @@ async def test_lead_followed_up(sql: Any) -> None:
         " INSERT INTO messages (tenant_id, conversation_id, direction, subject, body,"
         " idempotency_key, status) SELECT :t, id, 'out', 's', 'b', 'test', 'sent' FROM v"
     )
+    # Autopilot wants ten. Older than any window a test reports on.
+    await sql(
+        "WITH c AS (INSERT INTO contacts (tenant_id, name) SELECT :t, 'Old lead ' || n "
+        " FROM generate_series(1, 10) n RETURNING id),"
+        " l AS (INSERT INTO leads (tenant_id, contact_id, source, external_lead_id, answers,"
+        " created_at) SELECT :t, id, 'meta', 'old-' || id, CAST('{}' AS jsonb),"
+        " now() - interval '90 days' FROM c RETURNING id),"
+        " v AS (INSERT INTO conversations (tenant_id, lead_id, channel)"
+        " SELECT :t, id, 'email' FROM l RETURNING id)"
+        " INSERT INTO messages (tenant_id, conversation_id, direction, subject, body,"
+        " idempotency_key, status) SELECT :t, id, 'out', 's', 'b', 'old-' || id, 'sent' FROM v"
+    )
 
 
 test_lead_followed_up.__test__ = False  # type: ignore[attr-defined]
@@ -165,7 +177,8 @@ async def world(
         )
     await made.sign()
     await test_lead_followed_up(made.sql)
-    await set_mode(sessions["admin"], sessions["app"], a, "autopilot")  # the mandate is stricter
+    # The mandate is stricter than autopilot.
+    await set_mode(sessions["admin"], sessions["app"], a, "autopilot", reviewed=True)
     yield made
 
 

@@ -52,6 +52,9 @@ ANSWERED = text(
 CAMPAIGNS = text("SELECT spec, meta_id FROM desired_objects WHERE kind = 'campaign'")
 
 
+PROMOTION_LEADS = 10  # [A]
+
+
 async def run(ctx: TenantContext) -> list[CheckResult]:
     """`ctx` must be a tenant session of the app role: row security is the tenant filter."""
     session, tenant_id = ctx.session, ctx.tenant_id
@@ -203,3 +206,27 @@ async def health(app: Sessions, tenant_id: UUID) -> None:
 def failures(results: list[CheckResult]) -> str:
     """Empty when everything passed."""
     return ", ".join(f"preflight:{r.name} ({r.fix})" for r in results if not r.ok)
+
+
+async def promotion(ctx: TenantContext) -> list[str]:
+    """What must also be true before autopilot (DESIGN section 1). Preflight covers tracking."""
+    handled = await ctx.session.scalar(
+        text(
+            "SELECT count(DISTINCT l.id) FROM leads l "
+            "JOIN conversations v ON v.lead_id = l.id "
+            "JOIN messages m ON m.conversation_id = v.id "
+            "WHERE l.source = 'meta' AND m.direction = 'out' AND m.status IN ('sent', 'simulated')"
+        )
+    )
+    rejected = await ctx.session.scalar(
+        text(
+            "SELECT count(*) FROM ad_objects "
+            "WHERE kind = 'ad' AND effective_status = 'DISAPPROVED'"
+        )
+    )
+    missing = []
+    if handled < PROMOTION_LEADS:
+        missing.append(f"{PROMOTION_LEADS} leads must be followed up first ({handled} so far)")
+    if rejected:
+        missing.append(f"{rejected} rejected ad(s) are still open")
+    return missing

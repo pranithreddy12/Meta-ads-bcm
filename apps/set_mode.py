@@ -2,7 +2,8 @@
 and DATABASE_URL for preflight, which must pass before a move to supervised or autopilot.
 Moving to shadow, and "Pause everything", never need it.
 
-python -m apps.set_mode TENANT_ID shadow|supervised|autopilot
+python -m apps.set_mode TENANT_ID shadow|supervised|autopilot [reviewed]
+Autopilot needs `reviewed`: you have read the decision log.
 The mandate still wins when it is stricter."""
 
 import asyncio
@@ -21,14 +22,21 @@ from simulator.meta import SimulatedMeta
 
 
 async def set_mode(
-    admin: Sessions, app: Sessions, tenant_id: UUID, mode: str, actor: str = "operator"
+    admin: Sessions, app: Sessions, tenant_id: UUID, mode: str, actor: str = "operator",
+    reviewed: bool = False,
 ) -> None:
     """`admin` is a role that may change modes: the migrator, or the console."""
     if mode != "shadow":  # shadow only takes rights away, so nothing may hold it back
         async with tenant_session(app, tenant_id) as session:
-            checks = await preflight.run(TenantContext(tenant_id, session))
+            ctx = TenantContext(tenant_id, session)
+            checks = await preflight.run(ctx)
+            missing = await preflight.promotion(ctx) if mode == "autopilot" else []
         if failed := preflight.failures(checks):
             raise ValueError(f"mode not changed: {failed}")
+        if mode == "autopilot" and not reviewed:
+            missing.append("confirm that you have reviewed the decision log")
+        if missing:
+            raise ValueError(f"mode not changed: {'; '.join(missing)}")
     async with tenant_session(admin, tenant_id) as session:
         found = await session.scalar(
             text(
@@ -52,10 +60,10 @@ async def set_mode(
 
 
 if __name__ == "__main__":
-    tenant, mode = sys.argv[1:]
+    tenant, mode, *rest = sys.argv[1:]
     redact.install()
     if os.environ.get("META_SIMULATOR") == "1":  # local runs: check the fake account
         launch.simulated_writer = SimulatedMeta(SimulatedAccount())
     admin = make_sessions(os.environ["DATABASE_URL_MIGRATOR"])
     app = make_sessions(os.environ["DATABASE_URL"])
-    asyncio.run(set_mode(admin, app, UUID(tenant), mode))
+    asyncio.run(set_mode(admin, app, UUID(tenant), mode, reviewed=rest == ["reviewed"]))

@@ -95,7 +95,8 @@ async def test_the_weekly_report_gives_the_numbers_once(client: Client) -> None:
     await notify.report(app, tenant)
     assert client.out.sent == []  # a quiet week sends nothing
     await client.sql(
-        "INSERT INTO insights_daily (tenant_id, account_id, ad_id, campaign_id, date, spend, impressions, frequency, actions) "
+        "INSERT INTO insights_daily (tenant_id, account_id, ad_id, campaign_id, date, spend, "
+        "impressions, frequency, actions) "
         "VALUES (:t, 'act_1', '1', '2', current_date, 12345, 10, 1, '{}')"
     )
     await notify.report(app, tenant)

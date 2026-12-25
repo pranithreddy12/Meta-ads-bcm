@@ -116,11 +116,16 @@ export default function Operator() {
                 <td>
                   <select
                     value={c.mode ?? ""}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const mode = e.target.value;
+                      const reviewed =
+                        mode === "autopilot" &&
+                        window.confirm(`Have you reviewed ${c.name}'s decision log?`);
+                      if (mode === "autopilot" && !reviewed) return;
                       void run(() =>
-                        call(`operator/tenants/${c.id}/mode`, "POST", { mode: e.target.value }),
-                      )
-                    }
+                        call(`operator/tenants/${c.id}/mode`, "POST", { mode, reviewed }),
+                      );
+                    }}
                   >
                     {!c.mode && <option value="">not installed</option>}
                     {["shadow", "supervised", "autopilot"].map((m) => <option key={m}>{m}</option>)}
