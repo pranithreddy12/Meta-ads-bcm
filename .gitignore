@@ -19,3 +19,6 @@ review*.html
 .next/
 next-env.d.ts
 *.tsbuildinfo
+
+# answers and results of the proof runs (simulator/proof.py)
+proof/

@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -242,10 +243,30 @@ def tenant_routes() -> list[tuple[str, str]]:
 
 # What each other id in a path points at, and a value for each word in one.
 IDS = {"claim_id": "claims", "lead_id": "leads", "switch_id": "kill_switches",
-       "creative_id": "creatives", "launch_id": "launches", "change_id": "changes"}
+       "creative_id": "creatives", "launch_id": "launches", "change_id": "changes",
+       "finding_id": "findings", "strategy_id": "strategies",
+       "recommendation_id": "recommendations", "post_id": "posts",
+       "media_id": "brand_assets", "reel_id": "reels"}
 WORDS = {"step": "approve", "key": "offer", "product_key": "meta_ads"}
 BODIES: dict[str, Any] = {
     "/tenants/{tenant_id}/leads/{lead_id}/stage": {"stage": "won"},
+    "/tenants/{tenant_id}/strategy/{strategy_id}/choose": {"option": 0},
+    "/tenants/{tenant_id}/recommendations/{recommendation_id}/answer": {"agree": True},
+    "/tenants/{tenant_id}/recommendations/{recommendation_id}/approve": {},
+    "/tenants/{tenant_id}/posts": {"body": "x", "publish_at": "2100-01-01T00:00:00Z"},
+    "/tenants/{tenant_id}/posts/{post_id}/approve": {},
+    "/tenants/{tenant_id}/reels/{reel_id}/ad": {
+        "plan_id": "00000000-0000-0000-0000-000000000000", "primary_text": "x",
+        "headline": "x", "description": "x",
+    },
+    "/tenants/{tenant_id}/reels": {
+        "clip_id": "00000000-0000-0000-0000-000000000000", "offering": "x",
+        "facts_are_correct": True,
+    },
+    "/tenants/{tenant_id}/research/findings": {
+        "topic": "demand", "statement": "x", "kind": "fact", "source": "x",
+        "seen_on": date.today().isoformat(),
+    },
 }
 
 

@@ -44,6 +44,17 @@ def test_the_checker_catches_breaches() -> None:
     assert not violations(Path("products/a/x.py"), ["products.a.y", "core.events.emit"])
 
 
+def test_the_fault_model_shares_no_code_with_the_diagnosis() -> None:
+    ours = [
+        m for m in imports(Path("simulator/funnel.py"))
+        if m.split(".")[0] in {"core", "apps", "products", "simulator"}
+    ]
+    assert sorted(ours) == [  # the two records it fills in
+        "products.meta_ads.funnel.Day",
+        "products.meta_ads.funnel.Lead",
+    ]
+
+
 def test_the_spending_model_shares_no_code_with_the_cap_check() -> None:
     ours = [
         m for m in imports(Path("simulator/market.py"))

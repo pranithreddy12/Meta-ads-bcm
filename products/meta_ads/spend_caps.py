@@ -174,7 +174,11 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
             return
     async with tenant_session(app, tenant_id) as session:
         await audit.record(
-            session, tenant_id, "launcher", "spend_cap.set", account.external_id,
+            session,
+            tenant_id,
+            "launcher",
+            "spend_cap.set",
+            account.external_id,
             after={"key": key},
         )
 
@@ -190,7 +194,11 @@ async def _failed(app: Sessions, tenant_id: UUID, key: str, why: str) -> None:
             {"k": key},
         )
         await audit.record(
-            session, tenant_id, "launcher", "spend_cap.failed", key.split()[0],
+            session,
+            tenant_id,
+            "launcher",
+            "spend_cap.failed",
+            key.split()[0],
             after={"key": key, "reasons": why},
         )
     if not told:

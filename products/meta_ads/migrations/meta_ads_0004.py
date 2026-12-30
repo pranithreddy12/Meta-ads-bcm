@@ -22,6 +22,7 @@ def upgrade() -> None:
         "approved_by text, approved_hash text, error text, "
         "not_before timestamptz NOT NULL DEFAULT '-infinity', expires_at timestamptz NOT NULL)"
     )
-    enable_rls("changes", "SELECT, INSERT, UPDATE (status, approved_by, approved_hash, "
-                          "error, not_before)")
+    enable_rls(
+        "changes", "SELECT, INSERT, UPDATE (status, approved_by, approved_hash, error, not_before)"
+    )
     op.execute("GRANT UPDATE (spec) ON desired_objects TO platform_app")

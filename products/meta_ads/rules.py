@@ -136,8 +136,11 @@ def propose(c: Campaign, target_cpl: int | None, th: Thresholds) -> list[Proposa
     if frozen(c, th):
         return found
     cpl, before = c.last7.cpl, c.previous7.cpl
-    if cpl and before and cpl > th.fatigue_rise * before and (
-        c.last7.frequency > c.previous7.frequency
+    if (
+        cpl
+        and before
+        and cpl > th.fatigue_rise * before
+        and (c.last7.frequency > c.previous7.frequency)
     ):
         add(
             "fatigue",

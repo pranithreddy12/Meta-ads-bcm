@@ -26,17 +26,33 @@ class BrandKit(BaseModel):
     accent: str = Field(pattern=COLOUR)
 
 
-def html(brand: BrandKit, headline: str, subline: str, logo: tuple[bytes, str] | None) -> str:
-    image = ""
-    if logo:
-        data, kind = logo
-        image = f'<img alt="" src="data:{kind};base64,{base64.b64encode(data).decode()}">'
+def _img(picture: tuple[bytes, str], css: str = "") -> str:
+    data, kind = picture
+    name = f' class="{css}"' if css else ""
+    return f'<img{name} alt="" src="data:{kind};base64,{base64.b64encode(data).decode()}">'
+
+
+def sheet(photos: list[tuple[bytes, str]]) -> str:
+    """Up to nine photos, numbered from 1, on one square: what the writer chooses from."""
+    cells = "".join(f"<figure>{_img(p)}<b>{n}</b></figure>" for n, p in enumerate(photos, 1))
+    return Template(TEMPLATE.with_name("sheet.html").read_text("utf-8")).substitute(cells=cells)
+
+
+def html(
+    brand: BrandKit,
+    headline: str,
+    subline: str,
+    logo: tuple[bytes, str] | None,
+    photo: tuple[bytes, str] | None = None,
+) -> str:
+    image = _img(logo) if logo else ""
     return Template(TEMPLATE.read_text("utf-8")).substitute(
         brand.model_dump(exclude={"name"}),
         name=escape(brand.name),
         headline=escape(headline),
         subline=escape(subline),
         logo=image,
+        photo=_img(photo, "photo") if photo else "",
     )
 
 

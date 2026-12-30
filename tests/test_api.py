@@ -94,6 +94,14 @@ async def test_every_tenant_endpoint_is_404_for_outsiders(client: AsyncClient) -
     ids |= {"{key}": "offer", "{step}": "approve", "{lead_id}": str(uuid4())}
     ids |= {"{product_key}": "followup", "{creative_id}": str(uuid4())}
     ids |= {"{launch_id}": str(uuid4()), "{change_id}": str(uuid4())}
+    ids |= {
+        "{finding_id}": str(uuid4()),
+        "{strategy_id}": str(uuid4()),
+        "{recommendation_id}": str(uuid4()),
+        "{post_id}": str(uuid4()),
+        "{media_id}": str(uuid4()),
+        "{reel_id}": str(uuid4()),
+    }
     for route in routes:
         path = route.path
         for name, value in ids.items():
@@ -115,8 +123,11 @@ async def test_foreign_record_ids_are_404(client: AsyncClient) -> None:
     switch = (
         await client.post(f"/tenants/{a}/kill-switches", json={}, headers=auth("alice"))
     ).json()["id"]
-    for path in (f"claims/{claim}/approve", f"claims/{claim}/revoke",
-                 f"kill-switches/{switch}/release"):
+    for path in (
+        f"claims/{claim}/approve",
+        f"claims/{claim}/revoke",
+        f"kill-switches/{switch}/release",
+    ):
         response = await client.post(f"/tenants/{b}/{path}", headers=auth("bob"))
         assert response.status_code == 404, path
     assert (await client.get(f"/tenants/{b}/claims", headers=auth("bob"))).json() == []
@@ -137,8 +148,12 @@ async def test_mandates_version_and_audit(
     log = (await client.get(f"/tenants/{a}/audit", headers=auth("alice"))).json()
     assert [e["mandate_version"] for e in log if e["action"] == "mandate.signed"] == [2, 1]
 
-    for sql in ("UPDATE mandates SET daily_cap = 1", "DELETE FROM audit_log",
-                "UPDATE audit_log SET actor = 'x'", "UPDATE claims SET text = 'x'"):
+    for sql in (
+        "UPDATE mandates SET daily_cap = 1",
+        "DELETE FROM audit_log",
+        "UPDATE audit_log SET actor = 'x'",
+        "UPDATE claims SET text = 'x'",
+    ):
         with pytest.raises(Exception, match="permission denied"):
             async with sessions["app"]() as session:
                 await session.execute(text(sql))
@@ -150,8 +165,10 @@ async def test_members_can_stop_but_not_sign_release_or_delete(
     a = await make_tenant(client, "alice", "A")
     async with sessions["admin"]() as session, session.begin():
         await session.execute(
-            text("INSERT INTO memberships (tenant_id, clerk_user_id, role) "
-                 "VALUES (:t, 'mel', 'member')"),
+            text(
+                "INSERT INTO memberships (tenant_id, clerk_user_id, role) "
+                "VALUES (:t, 'mel', 'member')"
+            ),
             {"t": a},
         )
     stop = await client.post(f"/tenants/{a}/kill-switches", json={}, headers=auth("mel"))
@@ -173,8 +190,10 @@ async def test_client_cannot_release_an_operator_switch(
     async with sessions["admin"]() as session, session.begin():
         ids = [
             await session.scalar(
-                text("INSERT INTO kill_switches (tenant_id, scope, reason, set_by, by_operator) "
-                     "VALUES (:t, :s, 'x', 'operator', true) RETURNING id"),
+                text(
+                    "INSERT INTO kill_switches (tenant_id, scope, reason, set_by, by_operator) "
+                    "VALUES (:t, :s, 'x', 'operator', true) RETURNING id"
+                ),
                 {"t": tenant, "s": scope},
             )
             for tenant, scope in ((a, "tenant"), (None, "global"))
@@ -213,14 +232,30 @@ async def test_account_deletion_removes_every_row_of_that_tenant_only(
 
     async with sessions["admin"]() as session:
         tables = (
-            await session.execute(
-                text("SELECT table_name FROM information_schema.columns "
-                     "WHERE table_schema = 'public' AND column_name = 'tenant_id'")
+            (
+                await session.execute(
+                    text(
+                        "SELECT table_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND column_name = 'tenant_id'"
+                    )
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         for table in tables:
             count = text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t")
             assert await session.scalar(count, {"t": a}) == 0, table
         for table in ("mandates", "claims", "brain_facts", "audit_log", "kill_switches"):
             count = text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t")
             assert await session.scalar(count, {"t": b}) > 0, table
+
+
+async def test_notes_are_short_text(client: AsyncClient) -> None:
+    url = f"/tenants/{await make_tenant(client, 'owner', 'Cafe')}/brain/facts/notes"
+
+    async def put(value: Any) -> int:
+        return (await client.put(url, json={"value": value}, headers=auth("owner"))).status_code
+
+    assert await put("We sell lunch.") == 204 and await put("") == 204
+    assert await put("x" * 8001) == 422 and await put(["a list"]) == 422

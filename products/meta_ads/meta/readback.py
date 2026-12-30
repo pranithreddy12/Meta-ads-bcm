@@ -11,8 +11,15 @@ from typing import Any
 from products.meta_ads.meta.client import Kind
 
 ENCODED = {
-    "questions", "privacy_policy", "custom_disclaimer", "special_ad_categories",
-    "promoted_object", "targeting", "object_story_spec", "degrees_of_freedom_spec", "creative",
+    "questions",
+    "privacy_policy",
+    "custom_disclaimer",
+    "special_ad_categories",
+    "promoted_object",
+    "targeting",
+    "object_story_spec",
+    "degrees_of_freedom_spec",
+    "creative",
 }
 # Inside targeting, anything we did not send widens or narrows the audience. Except these,
 # which Meta fills in itself.

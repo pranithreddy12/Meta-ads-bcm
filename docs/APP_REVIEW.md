@@ -32,6 +32,7 @@ part of the page was only read as a summary, so confirm each before adding it.
 |---|---|---|
 | `ads_management` | Creates campaigns, ad sets, creatives and ads within the client's signed limits; pauses them and changes budgets | 3, 4 |
 | `pages_manage_ads` | Creates lead forms and ads for the client's Page | 3 |
+| `pages_manage_posts` | Publishes the posts the client wrote or approved to their Page. Needs its own recording of the Posts screen | new |
 | `leads_retrieval` | Reads leads from the client's lead forms to follow up | 5 |
 | `pages_show_list` | Lists the Pages the client granted, so they choose one | 1 |
 | `pages_manage_metadata` | Subscribes the chosen Page so new leads arrive at once | 1 |

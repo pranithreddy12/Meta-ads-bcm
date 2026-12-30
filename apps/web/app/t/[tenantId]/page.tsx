@@ -13,8 +13,17 @@ type Ad = {
   reach: number | null;
   clicks: number | null;
   leads: number;
+  video_views: number | null;
+  watch_seconds: number | null;
+  messages: number;
 };
-type Activity = { at: string; what: string; target: string; reason: string; mode: string | null };
+type Activity = {
+  at: string;
+  what: string;
+  target: string;
+  reason: string;
+  mode: string | null;
+};
 type Change = {
   id: string;
   name: string;
@@ -47,13 +56,16 @@ export default function Dashboard() {
 
   const call = useCallback(
     async (path: string, init: RequestInit = {}) => {
-      const response = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/${path}`, {
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${await getToken()}`,
+      const response = await fetch(
+        `/api/tenants/${encodeURIComponent(tenantId)}/${path}`,
+        {
+          ...init,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${await getToken()}`,
+          },
         },
-      });
+      );
       if (!response.ok) throw new Error(`Request failed (${response.status})`);
       return response;
     },
@@ -78,9 +90,10 @@ export default function Dashboard() {
   const money = (minor: number | null) =>
     minor === null || !data
       ? "–"
-      : new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency }).format(
-          minor / 100,
-        );
+      : new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: data.currency,
+        }).format(minor / 100);
 
   async function answer(id: string, step: "approve" | "reject") {
     try {
@@ -98,10 +111,14 @@ export default function Dashboard() {
       {data && (
         <>
           {data.ads_paused === "not_confirmed" && (
-            <p role="alert">Your ads may still be running. Pause them in Ads Manager.</p>
+            <p role="alert">
+              Your ads may still be running. Pause them in Ads Manager.
+            </p>
           )}
           {data.account_status !== null && data.account_status !== 1 && (
-            <p role="alert">Your ad account is not active. Check Ads Manager.</p>
+            <p role="alert">
+              Your ad account is not active. Check Ads Manager.
+            </p>
           )}
           {waiting.length > 0 && (
             <>
@@ -113,19 +130,34 @@ export default function Dashboard() {
                       ? "Pause"
                       : `Daily budget ${money(c.before)} → ${money(Number(c.after))}`}
                     : {c.summary}{" "}
-                    <button onClick={() => answer(c.id, "approve")}>Approve</button>{" "}
-                    <button onClick={() => answer(c.id, "reject")}>Reject</button>
+                    <button onClick={() => answer(c.id, "approve")}>
+                      Approve
+                    </button>{" "}
+                    <button onClick={() => answer(c.id, "reject")}>
+                      Reject
+                    </button>
                   </li>
                 ))}
               </ul>
             </>
           )}
           <ul className="stats">
-            <li>Spend<strong>{money(data.spend)}</strong></li>
-            <li>Leads<strong>{data.leads}</strong></li>
-            <li>Qualified leads<strong>{data.qualified}</strong></li>
-            <li>Cost per qualified lead<strong>{money(data.cost_per_qualified)}</strong></li>
-            <li>Bookings<strong>{data.bookings}</strong></li>
+            <li>
+              Spend<strong>{money(data.spend)}</strong>
+            </li>
+            <li>
+              Leads<strong>{data.leads}</strong>
+            </li>
+            <li>
+              Qualified leads<strong>{data.qualified}</strong>
+            </li>
+            <li>
+              Cost per qualified lead
+              <strong>{money(data.cost_per_qualified)}</strong>
+            </li>
+            <li>
+              Bookings<strong>{data.bookings}</strong>
+            </li>
           </ul>
           <p>
             {data.synced_at
@@ -137,8 +169,16 @@ export default function Dashboard() {
             <table>
               <thead>
                 <tr>
-                  <th>Ad</th><th>Status</th><th>Spend</th><th>Impressions</th><th>Reach</th>
-                  <th>Clicks</th><th>Leads (conversions)</th>
+                  <th>Ad</th>
+                  <th>Status</th>
+                  <th>Spend</th>
+                  <th>Impressions</th>
+                  <th>Reach</th>
+                  <th>Clicks</th>
+                  <th>Leads (conversions)</th>
+                  <th>Video views</th>
+                  <th>Seconds watched</th>
+                  <th>Messages</th>
                 </tr>
               </thead>
               <tbody>
@@ -151,6 +191,9 @@ export default function Dashboard() {
                     <td>{ad.reach ?? "–"}</td>
                     <td>{ad.clicks ?? "–"}</td>
                     <td>{ad.leads}</td>
+                    <td>{ad.video_views ?? "–"}</td>
+                    <td>{ad.watch_seconds ?? "–"}</td>
+                    <td>{ad.messages}</td>
                   </tr>
                 ))}
               </tbody>
@@ -162,7 +205,8 @@ export default function Dashboard() {
             {data.activity.map((item, index) => (
               <li key={index}>
                 {new Date(item.at).toLocaleDateString()}: {item.reason}
-                {item.mode === "shadow" && " (suggestion only, nothing was changed)"}
+                {item.mode === "shadow" &&
+                  " (suggestion only, nothing was changed)"}
               </li>
             ))}
           </ul>

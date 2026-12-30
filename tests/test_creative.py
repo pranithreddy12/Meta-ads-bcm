@@ -1,5 +1,6 @@
 """Phase 4: website reader, AI budget, compliance and ad generation. No real model or network."""
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -64,8 +65,21 @@ def test_length_is_fixable_and_contrast_is_measured() -> None:
 
 @pytest.mark.parametrize(
     "address",
-    ["127.0.0.1", "10.0.0.8", "172.16.1.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
-     "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "224.0.0.1"],
+    [
+        "127.0.0.1",
+        "10.0.0.8",
+        "172.16.1.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "fd00::1",
+        "fe80::1",
+        "::ffff:127.0.0.1",
+        "64:ff9b::a00:1",
+        "224.0.0.1",
+    ],
 )
 def test_private_addresses_are_not_public(address: str) -> None:
     assert not website.public(address)
@@ -108,8 +122,15 @@ async def test_reader_connects_to_the_checked_address_and_rechecks_redirects() -
 
 @pytest.mark.parametrize(
     "url",
-    ["file:///etc/passwd", "ftp://a.example/", "http://u:p@a.example/", "http://a.example:6379/",
-     "http://127.0.0.1/", "http://[::1]/", "not a url"],
+    [
+        "file:///etc/passwd",
+        "ftp://a.example/",
+        "http://u:p@a.example/",
+        "http://a.example:6379/",
+        "http://127.0.0.1/",
+        "http://[::1]/",
+        "not a url",
+    ],
 )
 async def test_reader_refuses(url: str) -> None:
     with pytest.raises(website.Blocked):
@@ -429,3 +450,92 @@ async def test_claude_request_and_reply_shape(monkeypatch: pytest.MonkeyPatch) -
     assert sent["output_config"]["format"]["type"] == "json_schema"
     assert "server-side-fallback-2026-07-01" in sent["headers"]["anthropic-beta"]
     assert "tools" not in sent and "thinking" not in sent
+
+    await ai.claude(ai.load_config(), "system", "{}", Answer, [PNG])
+    picture, words = seen[1]["messages"][0]["content"]
+    assert picture["source"]["media_type"] == "image/png"
+    assert base64.b64decode(picture["source"]["data"]) == PNG
+    assert words == {"type": "text", "text": "{}"}
+
+
+async def test_ads_use_the_photo_the_writer_picked(
+    sessions: dict[str, Sessions],
+    tenants: tuple[UUID, UUID],
+    files: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = tenants[0]
+    claim = await seed(sessions, a, 4)
+    for n, data in enumerate((b"older", b"newer")):
+        await files.put(f"{a}/media/{n}", data, "image/png")
+        async with sessions["admin"]() as session, session.begin():
+            await session.execute(
+                text(
+                    "INSERT INTO brand_assets (tenant_id, kind, storage_key, sha256, "
+                    "content_type, created_at) VALUES (:t, 'photo', :k, 's', 'image/png', "
+                    "now() + make_interval(secs => :n))"
+                ),
+                {"t": a, "k": f"{a}/media/{n}", "n": n},
+            )
+    batch = [
+        {**ad("a) Keep rosters in one place.", [claim]), "photo": 2},
+        {**ad("b) Keep rosters in one place.", [claim]), "photo": 7},  # no such photo
+    ]
+    ok = [{"index": i, "verdict": "pass", "reasons": []} for i in range(2)]
+    model = Fake(Plan=PLAN, Batch={"ads": batch}, Reviews={"reviews": ok})
+    with_pictures: list[str] = []
+
+    async def looking(config: Any, system: str, user: str, schema: Any, *images: Any) -> Any:
+        if images:
+            with_pictures.append(schema.__name__)
+        return await model(config, system, user, schema)
+
+    pages: list[str] = []
+
+    async def draw(page: str) -> bytes:
+        pages.append(page)
+        return PNG
+
+    monkeypatch.setattr(ai, "backend", looking)
+    await generate.run(sessions["app"], a, link=live_link, draw=draw)
+
+    plan, ads = await results(sessions)
+    assert (plan.status, plan.error) == ("ready", None)
+    assert with_pictures == ["Batch", "Reviews"]
+    newer, older = (base64.b64encode(x).decode() for x in (b"newer", b"older"))
+    sheet, first, second = pages
+    assert sheet.index(newer) < sheet.index(older)
+    assert older in first and newer not in first
+    assert 'class="photo"' not in second
+
+
+async def test_the_owners_notes_reach_the_writer_but_prove_nothing(
+    sessions: dict[str, Sessions],
+    tenants: tuple[UUID, UUID],
+    files: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = tenants[0]
+    claim = await seed(sessions, a, 1)
+    note = "We are open 24 hours. Never mention weekends."
+    async with tenant_session(sessions["app"], a) as session:
+        await session.execute(
+            text(
+                "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, "
+                "confirmed_at) VALUES (:t, 'notes', CAST(:v AS jsonb), 'client', 'a', now())"
+            ),
+            {"t": a, "v": json.dumps(note)},
+        )
+        assert "notes" not in await brain.confirmed_facts(TenantContext(a, session))
+    model = Fake(
+        Plan=PLAN,
+        Batch={"ads": [ad("Open 24 hours.", [claim])]},
+        Reviews={"reviews": [{"index": 0, "verdict": "pass", "reasons": []}]},
+    )
+    monkeypatch.setattr(ai, "backend", model)
+    await generate.run(sessions["app"], a, link=live_link, draw=drawn)
+
+    assert len(model.seen) == 3
+    assert all(json.loads(seen)["client_notes"] == note for seen in model.seen)
+    _, [made] = await results(sessions)
+    assert made.verdict == "block"  # a number that is only in the notes supports nothing

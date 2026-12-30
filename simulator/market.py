@@ -36,12 +36,16 @@ class Market:
 
     def running(self) -> list[tuple[AdObject, list[AdObject]]]:
         things = self.account.things.values()
-        ads = [a for a in things if a.kind == "ad" and a.status == "ACTIVE"
-               and a.effective_status != "DISAPPROVED"]
+        ads = [
+            a
+            for a in things
+            if a.kind == "ad" and a.status == "ACTIVE" and a.effective_status != "DISAPPROVED"
+        ]
         return [
             (c, mine)
             for c in things
-            if c.kind == "campaign" and c.status == "ACTIVE"
+            if c.kind == "campaign"
+            and c.status == "ACTIVE"
             and (mine := [a for a in ads if a.campaign_id == c.id])
         ]
 
@@ -67,13 +71,15 @@ class Market:
             spend = min(spend, int(budget * self.weather.overspend) - self.truth.get(key, 0))
             if self.weather.weekly is not None:
                 sunday = day - timedelta(days=(day.weekday() + 1) % 7)
-                used = sum(v for (c, d), v in self.truth.items()
-                           if c == campaign.id and sunday <= d <= day)
+                used = sum(
+                    v for (c, d), v in self.truth.items() if c == campaign.id and sunday <= d <= day
+                )
                 spend = min(spend, int(budget * self.weather.weekly) - used)
             limit = spend_caps.get(campaign.id)
             if limit is not None and self.weather.enforce_spend_cap:  # for the life of the campaign
-                spend = min(spend, limit - sum(v for (c, _), v in self.truth.items()
-                                               if c == campaign.id))
+                spend = min(
+                    spend, limit - sum(v for (c, _), v in self.truth.items() if c == campaign.id)
+                )
             share = max(spend, 0) // len(ads)
             for ad in ads:
                 done[ad.id] = share

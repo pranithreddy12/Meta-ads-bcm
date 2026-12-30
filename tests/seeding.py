@@ -3,7 +3,7 @@ added later is covered without anyone remembering to."""
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +13,11 @@ from core.db import Sessions
 
 MARK = "other-tenants-secret"
 # Where a column's check constraint needs more than its first allowed value.
-FIXED = {("kill_switches", "scope"): "tenant", ("product_installs", "product_key"): "meta_ads"}
+FIXED: dict[tuple[str, str], Any] = {
+    ("kill_switches", "scope"): "tenant",
+    ("product_installs", "product_key"): "meta_ads",
+    ("findings", "expires_on"): date(2100, 1, 1),  # an expired one is hidden from everybody
+}
 # Has a tenant_id but no row security: it is how a Meta Page finds its tenant.
 ROUTING = {"webhook_routes"}
 

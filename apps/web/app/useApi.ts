@@ -7,7 +7,7 @@ import { useCallback } from "react";
 export function useApi() {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const call = useCallback(
-    async <T,>(path: string, method = "GET", body?: unknown): Promise<T> => {
+    async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
       const response = await fetch(`/api/${path}`, {
         method,
         headers: {
@@ -44,7 +44,10 @@ export function useApi() {
         headers: { Authorization: `Bearer ${await getToken()}` },
         body: file,
       });
-      if (!response.ok) throw new Error((await response.json()).detail ?? "Upload failed");
+      if (!response.ok)
+        throw new Error(
+          (await response.json().catch(() => null))?.detail ?? "Upload failed",
+        );
     },
     [getToken],
   );

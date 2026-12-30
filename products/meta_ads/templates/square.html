@@ -11,8 +11,16 @@
   .rule { width: 160px; height: 14px; background: $accent; margin-bottom: 48px; }
   .brand { display: flex; align-items: center; gap: 32px; font-size: 40px; font-weight: 600; }
   .brand img { max-height: 120px; max-width: 320px; }
+  /* With a photo: it takes what the words leave, and the words get smaller. */
+  .photo { width: 100%; flex: 1; min-height: 0; object-fit: cover; margin-bottom: 40px; }
+  main:has(.photo) { padding: 64px; }
+  main:has(.photo) h1 { font-size: 64px; }
+  main:has(.photo) p { font-size: 36px; margin-top: 20px; }
+  main:has(.photo) .rule { margin-bottom: 24px; }
+  main:has(.photo) .brand { margin-top: 32px; }
 </style>
 <main>
+  $photo
   <div><div class="rule"></div><h1>$headline</h1><p>$subline</p></div>
   <div class="brand">$logo<span>$name</span></div>
 </main>

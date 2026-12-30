@@ -80,9 +80,14 @@ class SimulatedMeta(SimulatedChecks):
         self._write(account_id)
         return hashlib.sha256(image).hexdigest()
 
-    async def create(
-        self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]
-    ) -> str:
+    async def upload_video(self, account_id: str, video: bytes) -> str:
+        self._write(account_id)
+        return str(int(hashlib.sha256(video).hexdigest()[:12], 16))
+
+    async def video_picture(self, video_id: str) -> bytes | None:
+        return b"\x89PNG\r\n\x1a\n" + video_id.encode()
+
+    async def create(self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]) -> str:
         fault = self._write(account_id)
         keep = {k: spec[k] for k in VERIFY.get(kind, ())}
         raw = readback.expected(kind, payload(kind, name, spec, PAGE))

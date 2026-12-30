@@ -136,9 +136,7 @@ async def test_watchdog_pauses_again_if_someone_restarts_it(world: World) -> Non
     assert world.status() == "PAUSED"
 
 
-@pytest.mark.parametrize(
-    ("cap", "days_ago"), [("weekly_cap", 0), ("monthly_cap", 0)]
-)
+@pytest.mark.parametrize(("cap", "days_ago"), [("weekly_cap", 0), ("monthly_cap", 0)])
 async def test_watchdog_weekly_and_monthly_caps(world: World, cap: str, days_ago: int) -> None:
     caps = {"daily_cap": 5000, "weekly_cap": 50_000, "monthly_cap": 90_000}
     await world.sign(**caps)
@@ -174,8 +172,14 @@ async def test_no_mandate_means_the_watchdog_touches_nothing(world: World) -> No
 
 
 def test_watchdog_shares_no_product_or_policy_code() -> None:
-    allowed = {"core.db", "core.vault", "core.contract", "core", "apps.watchdog.meta",
-               "apps.watchdog.pause"}
+    allowed = {
+        "core.db",
+        "core.vault",
+        "core.contract",
+        "core",
+        "apps.watchdog.meta",
+        "apps.watchdog.pause",
+    }
     for path in Path("apps/watchdog").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text("utf-8"))):
             if not isinstance(node, ast.ImportFrom) or not node.module:
@@ -342,14 +346,25 @@ async def test_live_account_reader_parses_documented_fields() -> None:
         if path.endswith("/insights"):
             assert request.url.params["level"] == "ad"
             assert request.url.params["time_increment"] == "1"
-            row = {"ad_id": "2", "campaign_id": "1", "date_start": "2026-01-01",
-                   "spend": "5339.5", "impressions": "361324", "frequency": "1.25"}
+            row = {
+                "ad_id": "2",
+                "campaign_id": "1",
+                "date_start": "2026-01-01",
+                "spend": "5339.5",
+                "impressions": "361324",
+                "frequency": "1.25",
+            }
             return httpx.Response(200, json={"data": [row]})
         if path.endswith("/act_1"):
             account = {"account_status": 1, "currency": "AUD", "timezone_name": "Asia/Kolkata"}
             return httpx.Response(200, json=account)
-        thing = {"id": "1", "name": "n", "status": "ACTIVE", "effective_status": "ACTIVE",
-                 "daily_budget": "5000"}
+        thing = {
+            "id": "1",
+            "name": "n",
+            "status": "ACTIVE",
+            "effective_status": "ACTIVE",
+            "daily_budget": "5000",
+        }
         return httpx.Response(200, json={"data": [thing]})
 
     live, token = LiveAccount(httpx.MockTransport(respond)), vault.Secret("t")
@@ -381,3 +396,27 @@ def test_the_worst_ad_goes_first_when_only_one_may() -> None:
         rules.Ad("good", True, 5 * T, 8, 12),
     ]
     assert [p.target for p in rules.propose(campaign(age_days=1, ads=ads), T, TH)] == ["worst"]
+
+
+async def test_watch_time_is_weighted_by_each_days_views(world: World) -> None:
+    for days_ago, views, seconds in ((0, 10, 2), (1, 30, 6)):
+        day = today() - timedelta(days=days_ago)
+        actions = [
+            {"action_type": "video_view", "value": str(views)},
+            {"action_type": "video_avg_time_watched", "value": str(seconds)},
+        ]
+        world.meta.rows.append(Insight("202", "100", day, 100, actions=actions))
+    await world.sync()
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        got = await dashboard.summary(TenantContext(world.tenant, session), 7)
+    good = next(a for a in got["ads"] if a["id"] == "202")
+    assert (good["video_views"], good["watch_seconds"]) == (40, 5.0)
+
+
+async def test_message_conversations_are_counted_beside_their_ad(world: World) -> None:
+    started = {"action_type": "onsite_conversion.messaging_conversation_started_7d", "value": "3"}
+    world.meta.rows.append(Insight("202", "100", today(), 100, actions=[started]))
+    await world.sync()
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        got = await dashboard.summary(TenantContext(world.tenant, session), 7)
+    assert {a["id"]: a["messages"] for a in got["ads"]} == {"202": 3, "201": 0}

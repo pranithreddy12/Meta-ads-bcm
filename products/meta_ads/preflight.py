@@ -20,8 +20,12 @@ from products.meta_ads.meta.client import Kind, MetaClient
 log = logging.getLogger(__name__)
 
 PERMISSIONS = {
-    "ads_management", "leads_retrieval", "pages_manage_ads", "pages_manage_metadata",
-    "pages_read_engagement", "pages_show_list",
+    "ads_management",
+    "leads_retrieval",
+    "pages_manage_ads",
+    "pages_manage_metadata",
+    "pages_read_engagement",
+    "pages_show_list",
 }
 FIX = {
     "token_and_permissions": "Reconnect Meta and grant every permission in META_SETUP.md",
@@ -180,8 +184,7 @@ async def run(ctx: TenantContext) -> list[CheckResult]:
 
 
 # What can go wrong on its own after launch, without anyone here doing anything.
-HEALTH = {"token_and_permissions", "asset_roles", "account_active", "payment_method",
-          "restriction"}
+HEALTH = {"token_and_permissions", "asset_roles", "account_active", "payment_method", "restriction"}
 
 
 async def health(app: Sessions, tenant_id: UUID) -> None:
@@ -220,8 +223,7 @@ async def promotion(ctx: TenantContext) -> list[str]:
     )
     rejected = await ctx.session.scalar(
         text(
-            "SELECT count(*) FROM ad_objects "
-            "WHERE kind = 'ad' AND effective_status = 'DISAPPROVED'"
+            "SELECT count(*) FROM ad_objects WHERE kind = 'ad' AND effective_status = 'DISAPPROVED'"
         )
     )
     missing = []

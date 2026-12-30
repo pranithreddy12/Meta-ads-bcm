@@ -121,6 +121,69 @@ checks token and account health daily, and looks for rejected ads every 15 minut
 Restart the API, worker and watchdog. `core_0006` or `meta_ads_0006` failing means a row
 already points at another tenant's row: stop and investigate, do not delete it blindly.
 
+## Upgrading to the Growth Brain
+
+    uv run python -m core.migrate     # core_0011 and 0012, meta_ads_0012 to 0017
+
+Restart the API and worker. The next insights sync reads 470 days of account totals, once.
+
+## Web research
+`monthly_searches: 0` in `config/ai.yaml` turns it off for everyone; restart the worker. After the
+first live search, compare `input_tokens` in `llm_usage` with `tokens_per_search` and correct it.
+A request stuck on "Looking now" for an hour has crashed: the client can ask again.
+
+## Monthly plan
+Made once a month for each client with `AI_MODE=live`, their numbers filled in and limits in date.
+When one fails, the reason is on their Strategy page and "the answer broke our rules" details are in
+the worker log as `strategy.plan refused`. They can ask again; each try uses their AI budget.
+
+## Weekly recommendations
+Made once a week for each client whose account was read in the last day, unless something is
+paused. On a real account they change nothing: to see them, open the client's Recommendations
+page. On a simulated account they follow the client's mode, through the `act` job (every minute);
+the API needs `META_SIMULATOR=1` for its Approve button. New ads that stopped are in `ad_additions`
+with the reason, and "Pause everything" stops them like anything else. With `AI_MODE`
+off the figures are still worked out and the page says AI is off. Refused answers are in the
+worker log as `advise.week refused`.
+
+## Tests and results
+The `results` job (every six hours) starts and ends tests and compares advice with what came of it.
+It waits until the account was read that day. A result nobody can explain is stored in
+`recommendations.result`, a test in `experiments`. Thresholds are under `learn` in
+`config/growth.yaml`. Changes applied before `meta_ads_0017` have no time on them and are not judged.
+
+**Rounds.** The daily `rounds` job copies the running ad with the cheapest leads and changes only
+its opening or its headline, in turn. The owner approves the words on the recommendations page,
+then the two run as a test. A new offer is the "Change the offer" recommendation with "Test it
+first". No round starts while new ads or a test are under way, within 14 days of the last new
+ads, before the first weekly look, or when the budget could not show a difference: half of 28
+days' budget must pay for 20 leads at the target price. The log says why (`no new round`).
+`ads.round` is one model call. Video views (`video_view`) and reading post reactions are
+unverified against real Meta. `count_posts` reads them every six hours.
+
+## Proof report (Growth Brain, step 8)
+Two tests, one report. Answers and results are kept in `proof/proof.db` (not in git).
+
+    # Made-up advisers, free. Each part needs a disposable Postgres server of its own.
+    PROOF_ADVISER=rules PROOF_PART=1/10 uv run pytest tests/test_proof.py -k each_client
+    PROOF_ADVISER=best PROOF_PART=1/10 uv run pytest tests/test_proof.py -k each_account
+    uv run python -m simulator.proof best
+
+    # Claude. THIS COSTS MONEY: only after the owner says yes to the amount.
+    PROOF_ADVISER=model PROOF_MAX_USD=1 PROOF_PART=1/20 uv run pytest tests/test_proof.py -k each_account
+    uv run python -m simulator.proof model
+
+- Run the paid part in a terminal of your own, signed in to your own Anthropic Console account. A
+  shell inside Claude Code has that app's own `ANTHROPIC_AUTH_TOKEN` set, and the run would use it.
+- `PROOF_MAX_USD` is a total for everything in `proof.db`, not for one run, and never more than 30.
+  A question that could pass it is not asked, and the test stops there. Unanswered questions count
+  at their worst price. Deleting `proof.db` forgets what was spent.
+- Run it again to go on after a stop: finished accounts and clients are skipped, and an answer
+  already paid for is used again if the question is the same.
+- Run `rules` on the same day as the adviser it is compared with. Another day's run is not compared.
+- After any change to the instructions, a limit or a pass mark, move `SEEDS` and `HEALTHY` on in
+  `simulator/proof.py`. Accounts whose answers were seen prove nothing.
+
 ## CRM feedback to Meta
 The hourly `crm_events` job sends new lead stages to the dataset given to `apps.connect_meta`.
 Connections made without one send nothing; run `connect_meta` again with the dataset id.
@@ -149,3 +212,16 @@ retried after the others.
 ## Letting a new client's ad account go live
 Self-serve setup needs no code change, but live calls still need the account in
 `META_LIVE_ALLOWED_AD_ACCOUNTS` (then restart the API, worker and watchdog).
+
+## Reels (clip editing)
+
+Run Reel Studio (its own folder, with its API and worker). In its `/admin`, add one client for this
+platform and put that key and the server address in `REEL_KEY` and `REEL_URL` here; restart the API
+and worker. Without both, the Reels screen says clip editing is not set up. Each client may ask for
+20 reels in 30 days. A reel that fails emails the operator; open the job in Reel Studio `/admin`.
+Use HTTPS for `REEL_URL` when it is on another machine: clips and the key travel over it.
+
+**Publishing a reel.** An approved reel can be posted on the Page (same switches, mandate and
+warm-up as text posts, and `META_APP_ID` must be set) or added to a ready, unlaunched ad plan as a
+video ad (same launch: paused, read back, then on). Not yet tried against Meta: try one of each on a
+test Page and ad account first. A rejected video ad is not rewritten; the operator is told.

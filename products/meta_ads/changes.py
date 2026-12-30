@@ -7,6 +7,9 @@ timeout cannot apply one twice.
 
 A pause or a budget cut is urgent. It goes before anything else, no raise runs while one waits to
 be retried, an approved one never expires, and whatever stops one, the operator is told.
+
+A change that comes from a recommendation (act.py) is written only where launch.may_act says. One
+that `needs` another, the raise in a budget move, waits until that one is applied.
 """
 
 import asyncio
@@ -62,9 +65,11 @@ async def queue(
     summary: str,
     mode: str,
     expires: datetime,
-) -> None:
+    recommendation_id: UUID | None = None,
+    needs: UUID | None = None,
+) -> UUID | None:
     """One open change per target: a newer decision replaces an older one, on the record. A
-    raise never replaces an open pause or cut."""
+    raise never replaces an open pause or cut: None then."""
     open_now = (
         await ctx.session.execute(
             text(
@@ -76,7 +81,7 @@ async def queue(
     ).all()
     if not urgent(action.name, action.daily_budget_minor, before):
         if any(c.urgent for c in open_now):
-            return
+            return None
     for old in open_now:
         await ctx.session.execute(
             text(
@@ -86,15 +91,20 @@ async def queue(
             {"id": old.id},
         )
         await audit.record(
-            ctx.session, ctx.tenant_id, "optimiser", "optimiser.replaced", action.target,
+            ctx.session,
+            ctx.tenant_id,
+            "optimiser",
+            "optimiser.replaced",
+            action.target,
             after={"reasons": f"Replaced by a newer decision: {old.summary}"},
         )
     auto = mode == "autopilot"
-    await ctx.session.execute(
+    made: UUID | None = await ctx.session.scalar(
         text(
             "INSERT INTO changes (tenant_id, decision_id, account_id, action, before, summary, "
-            "status, approved_by, expires_at) VALUES (:t, :d, :a, CAST(:action AS jsonb), "
-            ":before, :summary, :status, :by, :expires)"
+            "status, approved_by, expires_at, recommendation_id, needs) VALUES (:t, :d, :a, "
+            "CAST(:action AS jsonb), :before, :summary, :status, :by, :expires, :r, :needs) "
+            "RETURNING id"
         ),
         {
             "t": ctx.tenant_id,
@@ -106,8 +116,11 @@ async def queue(
             "status": "approved" if auto else "pending",
             "by": "autopilot" if auto else None,
             "expires": expires,
+            "r": recommendation_id,
+            "needs": needs,
         },
     )
+    return made
 
 
 async def answer(ctx: TenantContext, change_id: UUID, approve: bool, user: str) -> bool:
@@ -122,9 +135,7 @@ async def answer(ctx: TenantContext, change_id: UUID, approve: bool, user: str) 
     if action is None:
         return False
     await ctx.session.execute(
-        text(
-            "UPDATE changes SET status = :s, approved_hash = :h, approved_by = :u WHERE id = :id"
-        ),
+        text("UPDATE changes SET status = :s, approved_hash = :h, approved_by = :u WHERE id = :id"),
         {
             "s": "approved" if approve else "rejected",
             "h": policy.action_hash(action_from(action)) if approve else None,
@@ -208,18 +219,24 @@ async def _apply(
             expected = {"daily_budget_minor": action.daily_budget_minor}
         # The reconciler compares with this, so our own change is not reported as a hand edit.
         await session.execute(
-            text(
-                "UPDATE desired_objects SET spec = spec || CAST(:s AS jsonb) WHERE meta_id = :id"
-            ),
+            text("UPDATE desired_objects SET spec = spec || CAST(:s AS jsonb) WHERE meta_id = :id"),
             {"s": json.dumps(expected), "id": action.target},
         )
         await session.execute(
             text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE external_id = :a"),
             {"a": action.account_id},
         )
+        await session.execute(
+            text("UPDATE changes SET applied_at = :now WHERE id = :id"),
+            {"now": now, "id": change["id"]},
+        )
         if not done:
             await audit.record(
-                session, tenant_id, "optimiser", "meta.write", action.target,
+                session,
+                tenant_id,
+                "optimiser",
+                "meta.write",
+                action.target,
                 after={"did": action.name},
             )
 
@@ -281,7 +298,11 @@ async def _overdue(app: Sessions, tenant_id: UUID, now: datetime) -> None:
                     {"id": row.id},
                 )
             await audit.record(
-                session, tenant_id, "optimiser", f"optimiser.{step}", str(row.id),
+                session,
+                tenant_id,
+                "optimiser",
+                f"optimiser.{step}",
+                str(row.id),
                 after={"reasons": f"{step.title()}: {row.summary}"},
             )
             if row.urgent:
@@ -295,17 +316,35 @@ async def _overdue(app: Sessions, tenant_id: UUID, now: datetime) -> None:
         await alerts.operator(subject, detail)
 
 
+async def _left_over(app: Sessions, tenant_id: UUID) -> None:
+    """The other half was not done: money that was not freed is not spent either."""
+    async with tenant_session(app, tenant_id) as session:
+        rows = await session.execute(
+            text(
+                "SELECT c.* FROM changes c JOIN changes n ON n.id = c.needs "
+                "WHERE c.status IN ('pending', 'approved') "
+                "AND n.status NOT IN ('pending', 'approved', 'applied')"
+            )
+        )
+        found = [dict(r._mapping) for r in rows]
+    for change in found:
+        await _finish(app, tenant_id, change, "blocked", "the cut that pays for it was not done")
+
+
 async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
     now = now or datetime.now(UTC)
     # Stops and cuts first. While one waits to be retried, nothing else goes ahead of it.
     ready = text(
         "SELECT * FROM changes WHERE status = 'approved' AND not_before <= :now "
+        "AND (needs IS NULL OR EXISTS (SELECT FROM changes n WHERE n.id = changes.needs "
+        "AND n.status = 'applied')) "
         f"AND ({URGENT} OR NOT EXISTS (SELECT FROM changes w WHERE w.status = 'approved' "
         "AND w.not_before > :now AND (w.action->>'name' = 'pause' "
         "OR coalesce((w.action->>'daily_budget_minor')::bigint < w.before, false)))) "
         f"ORDER BY (action->>'name' <> 'pause'), NOT {URGENT}, created_at"
     )
     await _overdue(app, tenant_id, now)
+    await _left_over(app, tenant_id)
     async with tenant_session(app, tenant_id) as session:
         first = (await session.execute(ready, {"now": now})).first()
     if first is None:
@@ -334,6 +373,8 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
         await sync.sync(app, tenant_id, now)  # judge on fresh spend and budgets
         for change in found:
             try:
+                if change["recommendation_id"] and not launch.may_act(conn):
+                    raise Stopped("recommendations may not act on this ad account")
                 await _apply(app, tenant_id, client, change, now, config)
             except Stale as why:
                 await _finish(app, tenant_id, change, "stale", str(why))
@@ -353,9 +394,7 @@ async def run(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> No
                     log.warning("change will retry for tenant %s: %s", tenant_id, error)
                     async with tenant_session(app, tenant_id) as session:
                         await session.execute(
-                            text(
-                                "UPDATE changes SET not_before = :t, error = :e WHERE id = :id"
-                            ),
+                            text("UPDATE changes SET not_before = :t, error = :e WHERE id = :id"),
                             {"t": now + wait, "e": str(error), "id": change["id"]},
                         )
                 return  # the account's queue waits

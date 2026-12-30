@@ -16,6 +16,10 @@ type Client = {
   dead_letters: number;
   stopped: number;
   ai_micro_usd: number;
+  ai_cap_micro_usd: number;
+  searches: number;
+  search_cap: number;
+  search_micro_usd: number;
   plan: string | null;
   paid_minor: number;
   due_minor: number;
@@ -104,7 +108,7 @@ export default function Operator() {
           <thead>
             <tr>
               <th>Client</th><th>Health</th><th>Mode</th><th>Stuck</th><th>Waiting</th>
-              <th>AI cost (US$)</th><th>Plan</th><th>Paid</th><th>Due</th>
+              <th>AI cost this month (US$)</th><th>Of that, web searches</th><th>Plan</th><th>Paid</th><th>Due</th>
               <th>Margin (US$)</th><th>Products</th><th></th>
             </tr>
           </thead>
@@ -120,7 +124,10 @@ export default function Operator() {
                       const mode = e.target.value;
                       const reviewed =
                         mode === "autopilot" &&
-                        window.confirm(`Have you reviewed ${c.name}'s decision log?`);
+                        window.confirm(
+                          `Have you reviewed ${c.name}'s decision log? Once they have launched ` +
+                            "ads themselves, autopilot also launches and publishes without their click.",
+                        );
                       if (mode === "autopilot" && !reviewed) return;
                       void run(() =>
                         call(`operator/tenants/${c.id}/mode`, "POST", { mode, reviewed }),
@@ -133,7 +140,14 @@ export default function Operator() {
                 </td>
                 <td>{c.stuck_launches + c.dead_letters}</td>
                 <td>{c.waiting_changes}</td>
-                <td>{(c.ai_micro_usd / 1_000_000).toFixed(2)}</td>
+                <td>
+                  {(c.ai_micro_usd / 1_000_000).toFixed(2)} of{" "}
+                  {(c.ai_cap_micro_usd / 1_000_000).toFixed(2)}
+                </td>
+                <td>
+                  {((c.searches * c.search_micro_usd) / 1_000_000).toFixed(2)} ({c.searches} of{" "}
+                  {c.search_cap})
+                </td>
                 <td>
                   <select
                     value={c.plan ?? ""}

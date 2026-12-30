@@ -108,9 +108,7 @@ async def _claim(app: Sessions, tenant_id: UUID) -> tuple[UUID, UUID, email.Emai
         status = "sending"
         if row.stale:
             status = "expired"
-        elif not lead or not await crm.may_message(
-            ctx, lead["contact_id"], "email", lead["email"]
-        ):
+        elif not lead or not await crm.may_message(ctx, lead["contact_id"], "email", lead["email"]):
             status = "suppressed"
         elif not sender or "contact_email" not in known:
             return None  # no sender identity: stays queued

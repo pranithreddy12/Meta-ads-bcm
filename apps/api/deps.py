@@ -103,4 +103,3 @@ async def erase(sessions: Sessions, tenant_id: UUID, body: Deletion, actor: str)
     await storage.store().delete_prefix(f"{tenant_id}/")
     async with tenant_session(sessions, tenant_id) as session:
         await tenancy.delete_tenant(session, tenant_id)
-

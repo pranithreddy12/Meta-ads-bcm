@@ -120,8 +120,7 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
     insights = (
         await ctx.session.execute(
             text(
-                "SELECT ad_id, campaign_id, date, spend, impressions, frequency "
-                "FROM insights_daily"
+                "SELECT ad_id, campaign_id, date, spend, impressions, frequency FROM insights_daily"
             )
         )
     ).all()
@@ -209,6 +208,9 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
         if state.mandate:  # never propose a bigger step than the client signed for
             step = min(thresholds.step_pct, state.mandate.max_step_pct)
             thresholds = thresholds.model_copy(update={"step_pct": step})
+        from products.meta_ads import launch  # it imports this module
+
+        driven = await launch.brain_drives(ctx)
         for campaign in await campaigns(ctx, today, account.timezone):
             for p in rules.propose(campaign, settings.target_cpl_minor, thresholds):
                 verdict, queued = None, None
@@ -227,7 +229,13 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
                     clicked = replace(state, approved_hash=policy.action_hash(action))
                     answer = policy.evaluate(action, clicked, config)
                     changes_something = p.action == "pause" or p.new_budget != campaign.daily_budget
-                    wanted = isinstance(answer, Allowed) and changes_something
+                    # Where Claude decides, only it raises: two deciders would pull apart.
+                    raises = (p.new_budget or 0) > (campaign.daily_budget or 0)
+                    wanted = (
+                        isinstance(answer, Allowed)
+                        and changes_something
+                        and not (driven and raises)
+                    )
                     if wanted and mode in ("supervised", "autopilot"):
                         queued = action
                     verdict = {

@@ -58,17 +58,23 @@ class LiveLeads(Graph):
         return [str(f["id"]) for f in forms]
 
     async def list_lead_ids(self, token: Secret, form_id: str, since: datetime) -> list[str]:
-        where = [{"field": "time_created", "operator": "GREATER_THAN",
-                  "value": int(since.timestamp())}]
-        leads = await self.all(
-            token, f"{form_id}/leads", fields="id", filtering=json.dumps(where)
-        )
+        where = [
+            {"field": "time_created", "operator": "GREATER_THAN", "value": int(since.timestamp())}
+        ]
+        leads = await self.all(token, f"{form_id}/leads", fields="id", filtering=json.dumps(where))
         return [str(lead["id"]) for lead in leads]
 
 
 def may_write_live(ad_account_id: str) -> bool:
     """Writing needs the write flag on top of everything reading needs."""
     return os.environ.get("META_LIVE_WRITE") == "1" and may_read_live(ad_account_id)
+
+
+def may_claude_act_live(ad_account_id: str) -> bool:
+    """A third switch, per account, for Claude to act on real money (docs/BRAIN.md). Set it only
+    after docs/LIVE_TEST.md has passed."""
+    allowed = os.environ.get("META_CLAUDE_AD_ACCOUNTS", "").split(",")
+    return may_write_live(ad_account_id) and ad_account_id in allowed
 
 
 def may_read_live(ad_account_id: str) -> bool:

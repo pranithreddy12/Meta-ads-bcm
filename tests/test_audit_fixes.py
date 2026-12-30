@@ -224,6 +224,7 @@ async def test_the_operator_sees_margin_and_decisions_to_review(
         ):
             await session.execute(text(statement), {"t": tenant})
     [row] = (await client.get("/operator/clients", headers=auth("op"))).json()
+    assert (row["searches"], row["search_cap"], row["ai_cap_micro_usd"]) == (0, 30, 10_000_000)
     assert row["margin_usd_minor"] == 100000 - 250
     reply = await client.get(f"/operator/tenants/{tenant}/decisions", headers=auth("op"))
     assert [(d["rule"], d["reason"]) for d in reply.json()] == [("dead_ad", "No leads")]

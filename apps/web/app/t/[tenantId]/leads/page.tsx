@@ -14,6 +14,14 @@ type Lead = {
   phone: string | null;
 };
 const STAGES = ["contacted", "qualified", "booked", "won", "lost"];
+const REASONS: [string, string][] = [
+  ["price", "Price"],
+  ["timing", "Not the right time"],
+  ["no_reply", "Never replied"],
+  ["not_a_fit", "Not a fit"],
+  ["competitor", "Chose someone else"],
+  ["other", "Other"],
+];
 
 export default function Leads() {
   const { tenantId } = useParams<{ tenantId: string }>();
@@ -21,6 +29,8 @@ export default function Leads() {
   const base = `tenants/${encodeURIComponent(tenantId)}`;
   const [leads, setLeads] = useState<Lead[]>([]);
   const [message, setMessage] = useState("");
+  // Lost and won each ask one more thing before they are saved.
+  const [asking, setAsking] = useState<{ id: string; stage: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -37,9 +47,10 @@ export default function Leads() {
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
 
-  async function move(id: string, stage: string) {
+  async function move(id: string, stage: string, more: object = {}) {
     try {
-      await call(`${base}/leads/${id}/stage`, "POST", { stage });
+      await call(`${base}/leads/${id}/stage`, "POST", { stage, ...more });
+      setAsking(null);
       setMessage("Saved. The stage is used to measure which ads bring good leads.");
     } catch (e) {
       setMessage((e as Error).message);
@@ -64,10 +75,47 @@ export default function Leads() {
                 <td>{l.phone}</td>
                 <td>{l.score ?? "to review"}</td>
                 <td>
-                  <select defaultValue="" onChange={(e) => void move(l.id, e.target.value)}>
+                  <select
+                    aria-label={`Stage for ${l.name ?? l.email ?? "this lead"}`}
+                    defaultValue=""
+                    onChange={(e) => {
+                      const stage = e.target.value;
+                      if (stage === "won" || stage === "lost") setAsking({ id: l.id, stage });
+                      else void move(l.id, stage);
+                    }}
+                  >
                     <option value="" disabled>Set…</option>
                     {STAGES.map((s) => <option key={s}>{s}</option>)}
                   </select>
+                  {asking?.id === l.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const typed = String(new FormData(e.currentTarget).get("more") ?? "");
+                        const more =
+                          asking.stage === "lost"
+                            ? { reason: typed }
+                            : { value_minor: Math.round(Number(typed) * 100) };
+                        void move(l.id, asking.stage, typed ? more : {});
+                      }}
+                    >
+                      {asking.stage === "lost" ? (
+                        <label>
+                          Why?{" "}
+                          <select name="more" defaultValue="">
+                            <option value="">Not sure</option>
+                            {REASONS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                          </select>
+                        </label>
+                      ) : (
+                        <label>
+                          Sale value (optional){" "}
+                          <input name="more" type="number" min="0.01" step="0.01" />
+                        </label>
+                      )}
+                      <button>Save</button>
+                    </form>
+                  )}
                 </td>
               </tr>
             ))}

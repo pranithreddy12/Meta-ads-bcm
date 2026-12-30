@@ -157,4 +157,3 @@ async def forget_pending_logins(app: Sessions, tenant_id: UUID) -> None:
                 "AND created_at < now() - interval '1 hour'"
             )
         )
-

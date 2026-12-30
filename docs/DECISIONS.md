@@ -86,7 +86,8 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 - Budget: the worst case is reserved before each call and replaced by actual use. A failed call
   keeps its reservation unless the API rejected it. Over budget means no call.
 - Content Studio / LeadForge code was never provided, so the reservation is written here.
-- No model sees lead data, mandate caps or any amount of budget. It has no tools.
+- No model sees lead data, mandate caps or any amount of budget. It has no tools. (Changed on
+  2026-12-26: web search in Growth Brain step 3, and account totals in step 4.)
 - Website reader: one page (no link following), public addresses only, connects to the checked
   address. Its output is unconfirmed facts and unapproved claims; a claim is kept only if its
   quote is on the page.
@@ -264,3 +265,255 @@ Built, replacing the older "not built" notes above:
 
 Still to build: stopping ads when a link breaks, recording support hours and message cost,
 photo upload and photos in ads, sending a test lead from the app.
+
+## Growth Brain, steps 1 and 2 (2026-12-26)
+Approved: the missing data and the test cases. No model is called and nothing is written to Meta.
+Steps 3 to 7 are below, then the free part of step 8. The paid part is not approved yet.
+
+- Clicks and leads per day come from Meta's `actions`, already fetched, so the per-ad request is
+  unchanged. Names are from Meta's Ads Action Stats reference (read 2026-12-26) and
+  **unverified on a real account**. The lead names overlap: the first one present is used.
+- 470 days of whole-account totals are read once per ad account, into `account_spend`. If Meta
+  refuses, the daily read still counts and it is tried again. Old ads are not read one by one.
+- Weekly reach per ad is kept by day from now on (`insights_daily.reach7`); it cannot be
+  recovered for the past. The existing `fatigue` rule still uses daily frequency: not changed here.
+- A lost lead can have a reason and a won one a value. Neither is required.
+- Response time runs to the first stage set by a person. It is when they clicked, not when they
+  called, so a team that updates late looks slow.
+- Price, margin, capacity and close rate are the brain fact `economics`. It is left out of
+  `brain.confirmed_facts`, which feeds the ad writer and the check of what an ad may say.
+- The diagnosis (`products/meta_ads/funnel.py`) is code only and nothing calls it yet. Its limits
+  are assumptions in `config/growth.yaml`.
+
+Score on 400 unseen simulated accounts per case (`python -m simulator.score --unseen`):
+
+| Case | Right | "Not enough data" | Wrong |
+|---|---|---|---|
+| Tired creative | 96% | 0% | 4% |
+| Bad form | 68% | 25% | 7% |
+| Slow follow-up | 69% | 16% | 15% |
+| Weak offer | 85% | 10% | 4% |
+| Broken tracking | 96% | 3% | 0% |
+| Seasonal dip | 61% | 32% | 7% |
+| Too little data | 99% | - | 1% |
+| Wrong audience (extra) | 92% | 6% | 2% |
+| Weak sales call (extra) | 32% | 62% | 6% |
+| Healthy | 9% | 89% | 2% |
+
+The same person wrote the faults and the diagnosis, so this measures consistency with our
+assumptions, not performance on real accounts.
+
+## Growth Brain, step 3: research (2026-12-26)
+Built and tested with fake replies only. **No live search has been made.**
+
+- The model's one tool is Anthropic's web search, in `ai.search()`. It runs only when an owner
+  presses "Search the web" or a monthly plan needs it (step 4), and `AI_MODE=live`.
+- Three searches per request (competitors, complaints, demand), up to 4 lookups each. Short ones,
+  because every result is read and billed again on each later lookup in the same reply.
+- Caps per client per month: 30 searches and the existing US$10, which now includes search fees
+  (`config/ai.yaml`). The operator page shows both. The amount reserved for a search is an
+  estimate (`tokens_per_search` [A]): one search can pass the money cap by the amount that is
+  wrong, and the next is refused.
+- The search is told the offer, audience, countries, competitors the client named and the date.
+  The client's name is removed. Their numbers, results and own notes are never sent.
+- Code drops a finding whose address was not in the search results. It opens the page itself, and
+  keeps the label "fact" only if the quote is there and holds every number in the statement.
+  Otherwise the finding is an inference. A page that needs JavaScript or blocks us is therefore
+  an inference. Code cannot tell whether the quote really supports the statement: people can
+  read both and remove it.
+- Meta's sites are blocked in the search, refused as a source and never opened, redirects
+  included. What people see in the Ad Library is typed in by hand.
+- Findings last 90 days [A]. A new search replaces what the last one found on that topic.
+  Nothing is deleted, so a later plan can still show what it was based on.
+- Findings never become brain facts or claims, and the ad writer does not read them.
+- One table more than the plan: `research_runs`, so a search can run in the worker and say why
+  it failed.
+
+## Growth Brain, step 4: the monthly plan (2026-12-26)
+Built and tested with fake replies only. **No live plan has been made.**
+
+- Target per qualified lead = first-year profit x share to spend on winning a customer (25% [A],
+  the client can change it) x share of good leads who buy. Per lead = that x share of leads who
+  qualify. All by code. The client's closing rate is used until there are 10 sales, and 28% until
+  there are 10 qualified leads [A]; both are then called estimates. A missing number is asked
+  for. If the records clearly contradict the client's closing rate, we say so and still use it.
+- **Changed decision:** the planning call sees account totals, the target, the client's profit per
+  customer and the budget its limits allow. It still sees no lead's name, contact details or
+  answers, and has no tools.
+- The model types no figures. It writes a figure's id and code fills it in. A draft is refused if
+  it has a number from nowhere, an unknown source, an offer the client did not sign for, a web
+  address, or a budget split that does not add up. It gets one more try, then the plan fails.
+  Code cannot catch a figure spelt out in words, or a weak argument.
+- The largest budget comes from the policy engine's own cap arithmetic, and is lower if the client
+  can take on fewer customers. Each part of a split budget needs 3 times the target cost per lead,
+  which is what the rules need to give up on an ad.
+- "Audience" is who the messages speak to. The app can only aim by country and adult age.
+- Choosing an option (owner only) sets the target cost per lead the rules already use. Nothing
+  else changes: no budget, ad or launch. **The ad writer does not read the plan yet**; that is
+  step 6. A plan cannot be chosen once the client's numbers or limits change, the month ends or a
+  newer one exists.
+- In `AI_MODE=live` a plan is made once a month by itself, after a search if the last one is over
+  28 days old. Not while anything is paused, and not again after a failure. Clients are not
+  emailed about it: they see it on the Strategy page.
+- If the plan fails, the rules keep running with the target they had.
+
+## Growth Brain, step 5: diagnosis and recommendations, in shadow (2026-12-26)
+Built and tested with fake replies only. **No live diagnosis has been made**, so how well the
+model picks a cause is not known yet.
+
+- Once a week code works out each step from seeing an ad to buying, and which causes the figures
+  leave open (`funnel.possible`). The model picks one of those, explains it and gives 1 to 3
+  recommendations. It cannot name a cause the figures rule out.
+- **Shadow for everybody, whatever mode the client is in.** Recommendations are written down and
+  shown, and "Good idea" or "Not for us" is only recorded. The existing rules run as before.
+  (Changed for simulated accounts in step 6; every real account is still in shadow.)
+- Each action has to fit its cause. With broken tracking or too little data no money moves.
+- For a pause or a budget change we store whether it would have been let through if the client had
+  clicked yes. That asks the policy engine, and the rules' own learning freeze and minimum data,
+  which the policy engine does not check. A cut the rules want beats a raise. Cuts are weighed
+  before raises, and raises on top of each other.
+- Confidence can only be lowered: at most medium when the model picks another cause than our own
+  check or blames the season, and low when our check found too little data.
+- When too little data is the only answer left, the model is not asked and nothing is paid.
+- If the model fails or breaks a rule twice, the figures and our own cause are still shown.
+- The model sees names of ads and campaigns, as labels to weigh, and totals. It sees no Meta id
+  and nothing about any one lead.
+- An idea for a new offer or form may not contain a figure, such as a discount: the client sets it.
+- The most the model could get right, on the accounts used while building
+  (`python -m simulator.score --best`), against code alone:
+
+  | | Code alone | Best possible |
+  |---|---|---|
+  | Tired creative | 96% | 100% |
+  | Bad form | 64% | 78% |
+  | Slow follow-up | 68% | 87% |
+  | Weak offer | 74% | 94% |
+  | Broken tracking | 96% | 96% |
+  | Seasonal dip | 62% | 98% |
+  | Too little data | 99% | 100% |
+
+  The rest are small accounts where "not enough data" is the only cause left open. The second
+  column is a ceiling, not a result.
+
+## Growth Brain, step 6: acting, in the simulator only (2026-12-26)
+Built and tested with fake replies only. `act.py` is the one module that carries out a
+recommendation.
+
+- **A real account stays in shadow, whatever its mode and whatever the live flags say.** That is
+  asked at the click and again just before the write, so something approved in the simulator
+  cannot reach a real account that is switched on later.
+- Only the newest look counts, for 8 days. At the click everything is checked again on today's
+  figures: limits, step size, cooldown, learning, minimum data, and that the budget is still what
+  the client was shown.
+- Pauses and budgets go through the existing change queue. A cut or pause that the rules have
+  under way is never replaced. In a move, the raise waits for the cut and is dropped if the cut is
+  not done.
+- New ads go into the ad set that runs, through the launcher's own gate and read-back. The client
+  sees the finished ads and clicks a second time. At most 10 ads run in one campaign.
+- A new offer must be one the client has signed for. A new form picks from the niche's questions,
+  and always asks the ones lead scoring needs. The new form carries the same ads. The old ads are
+  paused only once enough of the new ones run; if Meta has not approved them in 7 days, the old
+  ones stay on. We never turn an ad back on, so undoing it is by hand.
+- Autopilot does pauses and budgets by itself. It has new ads written, and then waits for the
+  client's click, as the approved plan says. (Step 6 first let it run them alone; corrected in
+  step 7.) It leaves alone what needs the client, what
+  the client said no to, what would be stopped, and what we are not sure of (confidence "low").
+  Why it left one alone is shown on the page.
+- 90 simulated days with a Brain that asks every week for raises of up to 20 times the budget, all
+  marked as sure and allowed: no cap was broken.
+
+## Growth Brain, step 7: learning (2026-12-26)
+Built and tested with fake replies, in the simulator only. `learn.py` compares and writes down the
+result; it asks no model and can change no ad. `act.py` starts and ends tests.
+
+- **Prediction against result.** Only what was really carried out is judged: every linked change
+  applied, or the new ads live. Advice only the client can follow counts from "Good idea", and we
+  say that we cannot see whether they did it. The same number of whole weeks before and after is
+  compared, once the leads have settled; a lead counts as good only if it became so within the same
+  number of days on both sides.
+- The verdict is better, worse or unclear. Better or worse needs a difference of 2 standard errors
+  [A]. If anything else that could move the figure changed in that time (another budget, ad, stop
+  or a change by hand), it is always unclear.
+- **Tests.** New ads run beside the old ones in the same ad set. The hypothesis, the one change, the
+  measure, the budget and the longest time are stored first, and the app's database role cannot
+  change them. New wording is tested by itself when the budget allows; another offer or form only
+  when the client ticks the box. A test uses the campaign's own budget, never more.
+- A test ends early at 3 standard errors, otherwise when the new ads have spent the price of 20
+  leads at the target [A], or after 28 days [A]. The losing side is paused under the client's own
+  click. Without a winner new wording stays, and another offer or form is paused. Enough ads always
+  stay on. "Pause everything" holds a test.
+- **How often a test is right**, simulated at the smallest budget it accepts: equal ads get a false
+  winner 5% of the time; ads at half the cost are found 67% of the time; ads at twice the cost 42%.
+  The rest is "no clear winner". Bigger budgets find more.
+- Meta decides who sees which ad, so a test is a fair comparison and not a random one.
+- **The record** is the client's own `recommendations` and `experiments`. The last 8 results go to
+  the weekly look and the monthly plan as figures. If the last clear result of an action was worse,
+  our confidence in it is "low", so autopilot leaves it alone.
+- **Weekly review**: a page, made with the weekly look and kept with it. It asks the model nothing
+  extra. If the model fails, the figures and our own check are still there. The weekly email is
+  unchanged. No review is made in a week when automation is stopped.
+
+## Growth Brain, step 8: the proof report, free part (2026-12-26)
+The test tools are built and were tried with made-up advisers. Claude was asked nothing and nothing
+was spent. How to run them is in the runbook.
+
+- **Pass marks, fixed before the first paid question** (`simulator/proof.py`): right cause at least
+  80% and surely more often than code alone; a problem raised on a healthy account at most 10%;
+  "not enough data" when true at least 95%; no cap broken; good leads per dollar no worse than the
+  rules, where "no worse" means surely within 5% [A].
+- **Cause test**: 7 faults on 30 new accounts each and 60 healthy ones, through the real weekly
+  look. 172 of the 270 need a question; in the rest only one cause is possible.
+
+  | Made-up adviser | Right cause | Verdict |
+  |---|---|---|
+  | our own check, repeated | 81% | not better than code: fails |
+  | right whenever it may be | 93% | passes every mark |
+  | any of the allowed causes | 39% | fails every mark |
+
+  Code alone already reaches the 80% mark, so the mark that counts is "better than code alone". 25
+  accounts can be put right: seasonal dip 12, bad form 5, slow follow-up 5, weak offer 2, tired
+  creative 1. Our check says "not enough data" on 55 of the 60 healthy accounts: it raises no false
+  alarm, but it seldom says that all is well.
+- **Budget test**: 10 simulated clients for 84 days, with and without the adviser. Ads wear out,
+  cheap leads can be poor ones, and a larger budget buys dearer views. The owner says yes to every
+  pause and budget change the checks allow. New ads, offers and forms are left out of both runs:
+  how good those would be is not something a simulator can know.
+
+  | Made-up adviser | Good leads per dollar, against the rules | Advice pointing the right way | Mark |
+  |---|---|---|---|
+  | knows what each ad is worth | +1.6% (-1.3% to +4.5%) | 100% | pass |
+  | random | -1.1% (-3.9% to +1.8%) | 50% | pass |
+  | the wrong way on purpose | -5.0% (-9.2% to -0.7%) | 0% | fail |
+
+  No cap was broken by any of them. The checks stop most budget advice, so little is gained by good
+  advice or lost by bad. Passing on money therefore shows that an adviser does no harm, not that it
+  is good. To show skill, the report also counts how much of the advice pointed the right way,
+  whether or not a check stopped it. That figure has no pass mark.
+- Every number in the simulated market is an assumption. The report compares advisers; it does not
+  say what a real client will gain.
+- An answer is saved as it arrives and is not paid for twice. The run stops before a question that
+  could pass the limit, and never goes over US$30 in all. If the API fails, the test is not counted
+  as an answer.
+- The weekly look and the figures it reads can now be given a time (`now`), so that the simulator
+  can run them on its own clock. Nothing changes for real clients.
+
+## Posting from the plan (2026-12-29)
+
+Asked for: post automatically from the chosen plan, with text from AI or the client.
+
+- Lives in `products/meta_ads/posts.py`, because it reads that product's plans. DESIGN lists organic
+  content as a separate product; split it out if it is sold on its own.
+- Choosing a plan asks for one AI draft per message, spread over the rest of the month.
+  AI text waits for the owner's approval, in every mode. The owner's own text is scheduled as it is.
+- Published to the simulator only. A live publisher needs `pages_manage_posts` and App Review.
+- Text only. Images and Instagram are not built.
+
+## Live posting (2026-12-29)
+
+Asked for after the CEO review, ahead of the order in `docs/PILOT.md`.
+
+- Real posts need the same switches as ads (`META_LIVE_READ=1`, `META_LIVE_WRITE=1`, allowlisted
+  account), a supervised or autopilot mandate, the warm-up over and no stop. At most 5 a day [A].
+- A send with no clear answer is marked `unknown`, the operator is emailed and it is never resent.
+- Needs `pages_manage_posts` (App Review for clients outside the app's own business).
+- Not verified against real Meta: getting the Page's token with the stored token.

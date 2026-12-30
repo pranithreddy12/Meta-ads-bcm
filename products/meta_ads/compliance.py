@@ -40,6 +40,13 @@ def _has(text: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(phrase.lower())}(?!\w)", text.lower()) is not None
 
 
+def for_fields(rules: Rules, ad: Mapping[str, str]) -> Rules:
+    """The rules for an ad that has only these texts: a video ad has no lines on a picture."""
+    return rules.model_copy(
+        update={"max_length": {k: v for k, v in rules.max_length.items() if k in ad}}
+    )
+
+
 def check(
     ad: Mapping[str, str],
     claim_ids: Sequence[str],
@@ -55,9 +62,7 @@ def check(
     cited = " ".join(approved[i] for i in claim_ids if i in approved)
 
     block += [f"cites a claim that is not approved: {i}" for i in claim_ids if i not in approved]
-    block += [
-        f"banned phrase: {p}" for p in [*rules.banned_phrases, *banned] if _has(words, p)
-    ]
+    block += [f"banned phrase: {p}" for p in [*rules.banned_phrases, *banned] if _has(words, p)]
     if PERSONAL.search(words):
         block.append("wording implies a personal attribute of the reader")
     if BEFORE_AFTER.search(words):

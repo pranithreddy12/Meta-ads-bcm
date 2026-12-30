@@ -36,8 +36,7 @@ class Checks:
         data = await self.graph.get(
             self.token,
             act(account_id),
-            fields="account_status,disable_reason,funding_source,user_tasks,currency,"
-            "timezone_name",
+            fields="account_status,disable_reason,funding_source,user_tasks,currency,timezone_name",
         )
         # Meta leaves funding_source out when there is none.
         return {"funding_source": None, **data}

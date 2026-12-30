@@ -65,10 +65,12 @@ async def plan_fix(app: Sessions, tenant_id: UUID, launch_id: UUID, ad: str, of:
         ctx = TenantContext(tenant_id, session)
         old = (
             await session.execute(
-                text("SELECT plan_id, content, image_key FROM creatives WHERE id = :id"),
+                text("SELECT plan_id, content, image_key, video_key FROM creatives WHERE id = :id"),
                 {"id": of},
             )
         ).one()
+        if old.video_key:
+            raise Escalate("a video ad was rejected: a person needs to look")
         claims = await brain.approved_claims(ctx)
         facts = await brain.confirmed_facts(ctx)
         pack = await niche.latest(ctx, str(facts.get("niche_pack", "")))
@@ -87,7 +89,7 @@ async def plan_fix(app: Sessions, tenant_id: UUID, launch_id: UUID, ad: str, of:
         Rewrite,
     )
     content = {**old.content, **written.model_dump()}
-    words = {k: v for k, v in content.items() if k not in ("claim_ids", "angle")}
+    words = {k: v for k, v in content.items() if k not in ("claim_ids", "angle", "round")}
     verdict, reasons = compliance.check(
         words,
         content["claim_ids"],
@@ -130,9 +132,7 @@ async def plan_fix(app: Sessions, tenant_id: UUID, launch_id: UUID, ad: str, of:
             )
 
 
-async def apply_fix(
-    app: Sessions, tenant_id: UUID, row: Any, conn: ingest.Connection
-) -> bool:
+async def apply_fix(app: Sessions, tenant_id: UUID, row: Any, conn: ingest.Connection) -> bool:
     """False when there is nothing to do yet."""
     async with tenant_session(app, tenant_id) as session:
         found = await session.execute(
@@ -191,6 +191,4 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
                 return
             why = str(error)
     await record(app, tenant_id, "ad.rejected_to_operator", row.meta_id, why)
-    await alerts.operator(
-        "Rejected ad needs you", f"Tenant {tenant_id}, ad {row.meta_id}: {why}."
-    )
+    await alerts.operator("Rejected ad needs you", f"Tenant {tenant_id}, ad {row.meta_id}: {why}.")

@@ -1,10 +1,18 @@
 """Fake ad account for reads and for the watchdog. Tests set what it holds."""
 
-from dataclasses import replace
+from dataclasses import astuple, replace
 from datetime import date
 
 from core.vault import Secret
-from products.meta_ads.meta.account import AccountInfo, AdObject, Insight
+from products.meta_ads.meta.account import (
+    FORM_LEADS,
+    LINK_CLICKS,
+    AccountInfo,
+    AdObject,
+    Insight,
+    Totals,
+    counted,
+)
 
 
 class SimulatedAccount:
@@ -32,11 +40,22 @@ class SimulatedAccount:
 
     async def account_spend(
         self, token: Secret, account_id: str, since: date, until: date, currency: str
-    ) -> dict[date, int]:
-        totals: dict[date, int] = {}
-        for day, amount in [(r.date, r.spend) for r in self.rows] + self.hidden:
+    ) -> dict[date, Totals]:
+        found = [
+            (
+                r.date,
+                r.spend,
+                r.impressions,
+                counted(r.actions, LINK_CLICKS),
+                counted(r.actions, FORM_LEADS),
+            )
+            for r in self.rows
+        ] + [(day, amount, 0, 0, 0) for day, amount in self.hidden]
+        totals: dict[date, Totals] = {}
+        for day, *numbers in found:
             if since <= day <= until:
-                totals[day] = totals.get(day, 0) + amount
+                before = astuple(totals.get(day, Totals(0)))
+                totals[day] = Totals(*(a + b for a, b in zip(before, numbers, strict=True)))
         return totals
 
     async def period(
@@ -49,12 +68,11 @@ class SimulatedAccount:
         return self.info.timezone
 
     async def spend(self, token: Secret, account_id: str, since: date, until: date) -> int:
-        return sum((await self.account_spend(token, account_id, since, until, "")).values())
+        totals = await self.account_spend(token, account_id, since, until, "")
+        return sum(t.spend for t in totals.values())
 
     async def active_campaigns(self, token: Secret, account_id: str) -> list[str]:
-        return [
-            o.id for o in self.things.values() if o.kind == "campaign" and o.status == "ACTIVE"
-        ]
+        return [o.id for o in self.things.values() if o.kind == "campaign" and o.status == "ACTIVE"]
 
     async def daily_budgets(self, token: Secret, account_id: str) -> int:
         on = {o.id: o for o in self.things.values() if o.status == "ACTIVE"}

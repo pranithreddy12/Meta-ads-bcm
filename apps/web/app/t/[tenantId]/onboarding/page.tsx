@@ -11,7 +11,7 @@ type State = {
   checks: { name: string; ok: boolean; fix: string }[];
 };
 type Fit = {
-  result: "fits" | "slow" | "refuse";
+  result: "fits" | "slow" | "refuse" | "measure";
   daily_budget_minor: number;
   mandate: { daily_cap: number; weekly_cap: number; monthly_cap: number };
 };
@@ -43,6 +43,8 @@ const RESULTS = {
   fits: "This budget supports the goal.",
   slow: "It will run, but learning is limited, so results will vary more.",
   refuse: "This goal cannot be reached on this budget. Change one of them.",
+  measure:
+    "Your first weeks will show what a lead costs. Until you set a target, nothing is paused or raised for its cost. Your spending limits still apply.",
 };
 
 export default function Onboarding() {
@@ -137,7 +139,8 @@ export default function Onboarding() {
   });
 
   const goal = submit(async (form) => {
-    const cpl = Math.round(Number(form.get("cpl")) * 100);
+    const typed = String(form.get("cpl"));
+    const cpl = typed ? Math.round(Number(typed) * 100) : null;
     const reply = await call<Fit>(`${base}/onboarding/budget`, "POST", {
       monthly_budget_minor: Math.round(Number(form.get("monthly")) * 100),
       target_cpl_minor: cpl,
@@ -234,7 +237,7 @@ export default function Onboarding() {
       {(state?.next === "goal" || (state?.next === "mandate" && !fit)) && (
         <form onSubmit={goal}>
           <label>Monthly ad budget <input name="monthly" type="number" min="1" step="1" required /></label>
-          <label>Target cost per lead <input name="cpl" type="number" min="1" step="0.01" required /></label>
+          <label>Target cost per lead (leave empty if you do not know) <input name="cpl" type="number" min="1" step="0.01" /></label>
           <label>What the ads offer <input name="offer" required /></label>
           <label>Countries (two letters) <input name="locations" required defaultValue="AU" /></label>
           <button>Check the fit</button>

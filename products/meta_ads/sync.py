@@ -2,7 +2,8 @@
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -11,12 +12,15 @@ from sqlalchemy import text
 from core import alerts, audit
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
+from core.vault import Secret
 from products.meta_ads import ingest
-from products.meta_ads.meta.account import AccountReader, LiveAccount
+from products.meta_ads.meta.account import AccountReader, LiveAccount, Totals
 from products.meta_ads.meta.leads import may_read_live
 
 log = logging.getLogger(__name__)
 DAYS = 28
+# Read once, so a fall can be compared with the same weeks last year and those before them.
+HISTORY_DAYS = 470
 
 # Set by the process entry point, like ingest.simulated_source.
 simulated_account: AccountReader | None = None
@@ -57,13 +61,30 @@ async def _unreadable(app: Sessions, tenant_id: UUID, account_id: str) -> None:
         )
 
 
+async def _history(
+    reader: AccountReader, token: Secret, account_id: str, today: date, currency: str
+) -> dict[date, Totals] | None:
+    """The year before. Nice to have: if Meta refuses it, the daily read still counts, and it
+    is asked for again next time."""
+    try:
+        first, last = today - timedelta(days=HISTORY_DAYS), today - timedelta(days=DAYS)
+        return await reader.account_spend(token, account_id, first, last, currency)
+    except Exception:
+        log.warning("the year's history could not be read; trying again next sync", exc_info=True)
+        return None
+
+
 async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
     clock = now or datetime.now(UTC)
     async with tenant_session(app, tenant_id) as session:
         conn = await ingest.connection(TenantContext(tenant_id, session))
-    if conn is None:
-        return
-    account_id = conn.ids["ad_account_id"]
+        if conn is None:
+            return
+        account_id = conn.ids["ad_account_id"]
+        has_history = await session.scalar(
+            text("SELECT history_read FROM ad_accounts WHERE external_id = :a"),
+            {"a": account_id},
+        )
     reader = LiveAccount() if may_read_live(account_id) else simulated_account
     if reader is None:
         raise ingest.NotAllowed("no account reader: live reads are off for this ad account")
@@ -77,6 +98,11 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
         insights = await reader.insights(conn.token, account_id, since, today, info.currency)
         totals = await reader.account_spend(conn.token, account_id, since, today, info.currency)
         week = await reader.period(conn.token, account_id, today - timedelta(days=6), today)
+        past = (
+            None
+            if has_history
+            else await _history(reader, conn.token, account_id, today, info.currency)
+        )
     except Exception:
         await _unreadable(app, tenant_id, account_id)
         raise
@@ -104,10 +130,7 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
         known = {
             row.meta_id: {"status": row.status, "daily_budget": row.daily_budget}
             for row in await session.execute(
-                text(
-                    "SELECT meta_id, status, daily_budget FROM ad_objects "
-                    "WHERE account_id = :a"
-                ),
+                text("SELECT meta_id, status, daily_budget FROM ad_objects WHERE account_id = :a"),
                 {"a": account_id},
             )
         }
@@ -160,14 +183,16 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
                 text("UPDATE ad_objects SET reach = :r, clicks = :c WHERE meta_id = :id"),
                 {"r": reach, "c": clicks, "id": ad_id},
             )
-        for day, spent in totals.items():
+        for day, total in ((past or {}) | totals).items():
             await session.execute(
                 text(
-                    "INSERT INTO account_spend (tenant_id, account_id, date, spend) "
-                    "VALUES (:t, :a, :d, :s) ON CONFLICT (tenant_id, account_id, date) "
-                    "DO UPDATE SET spend = :s"
+                    "INSERT INTO account_spend (tenant_id, account_id, date, spend, "
+                    "impressions, clicks, leads) VALUES (:t, :a, :d, :spend, :impressions, "
+                    ":clicks, :leads) ON CONFLICT (tenant_id, account_id, date) "
+                    "DO UPDATE SET spend = :spend, impressions = :impressions, "
+                    "clicks = :clicks, leads = :leads"
                 ),
-                {"t": tenant_id, "a": account_id, "d": day, "s": spent},
+                {"t": tenant_id, "a": account_id, "d": day, **asdict(total)},
             )
         for row in insights:
             await session.execute(
@@ -183,6 +208,16 @@ async def sync(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> N
                     "frequency": row.frequency,
                     "actions": json.dumps(row.actions),
                 },
+            )
+        if past is not None:
+            await session.execute(
+                text("UPDATE ad_accounts SET history_read = true WHERE external_id = :a"),
+                {"a": account_id},
+            )
+        for ad_id, (reach, _) in week.items():
+            await session.execute(  # kept by day, so a rise in how often people see it shows
+                text("UPDATE insights_daily SET reach7 = :r WHERE ad_id = :id AND date = :d"),
+                {"r": reach, "id": ad_id, "d": today},
             )
     if info.status != 1 and info.status != before:
         await alerts.operator(

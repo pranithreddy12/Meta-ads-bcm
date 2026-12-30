@@ -5,7 +5,7 @@ Unverified until the first real read is compared with Ads Manager: daily_budget 
 minor units, spend to be a decimal string in major units."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -47,6 +47,32 @@ class Insight:
     actions: list[Mapping[str, Any]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Totals:
+    """The whole account on one day."""
+
+    spend: int  # minor units
+    impressions: int = 0
+    clicks: int = 0
+    leads: int = 0
+
+
+# Action names from Meta's Ads Action Stats reference, read 2026-12-26. The lead names overlap,
+# so the first one present is used, never their sum. Unverified against a real account.
+LINK_CLICKS = ("link_click",)
+# 3-second views: the name is not in the SDK; unverified against a real account.
+VIDEO_VIEWS = "video_view"
+WATCHED = "video_avg_time_watched"
+# Conversations an ad started on Messenger. The name is unverified against Meta's docs.
+MESSAGES = ("onsite_conversion.messaging_conversation_started_7d",)
+FORM_LEADS = ("onsite_conversion.lead_grouped", "leadgen_grouped", "lead")
+
+
+def counted(actions: Sequence[Mapping[str, Any]], names: Sequence[str]) -> int:
+    values = {a.get("action_type"): a.get("value", 0) for a in actions}
+    return next((int(Decimal(str(values[n]))) for n in names if n in values), 0)
+
+
 class AccountReader(Protocol):
     async def account(self, token: Secret, account_id: str) -> AccountInfo: ...
 
@@ -58,7 +84,7 @@ class AccountReader(Protocol):
 
     async def account_spend(
         self, token: Secret, account_id: str, since: date, until: date, currency: str
-    ) -> dict[date, int]: ...
+    ) -> dict[date, Totals]: ...
 
     async def period(
         self, token: Secret, account_id: str, since: date, until: date
@@ -120,7 +146,8 @@ class LiveAccount(Graph):
             level="ad",
             time_increment="1",
             time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
-            fields="ad_id,campaign_id,date_start,spend,impressions,frequency,actions",
+            fields="ad_id,campaign_id,date_start,spend,impressions,frequency,actions,"
+            "video_avg_time_watched_actions",
         )
         return [
             Insight(
@@ -130,25 +157,36 @@ class LiveAccount(Graph):
                 to_minor(r.get("spend", "0"), currency),
                 int(r.get("impressions", 0)),
                 Decimal(r.get("frequency", "0")),
-                r.get("actions", []),
+                [
+                    *r.get("actions", []),
+                    *(  # seconds, kept beside the counts
+                        {"action_type": WATCHED, "value": w.get("value", 0)}
+                        for w in r.get("video_avg_time_watched_actions", [])
+                    ),
+                ],
             )
             for r in rows
         ]
 
     async def account_spend(
         self, token: Secret, account_id: str, since: date, until: date, currency: str
-    ) -> dict[date, int]:
-        """The account's own daily totals: they keep what deleted and archived ads spent."""
+    ) -> dict[date, Totals]:
+        """The account's own daily totals: they keep what deleted and archived ads did."""
         rows = await self.all(
             token,
             f"{act(account_id)}/insights",
             level="account",
             time_increment="1",
             time_range=json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
-            fields="date_start,spend",
+            fields="date_start,spend,impressions,actions",
         )
         return {
-            date.fromisoformat(r["date_start"]): to_minor(r.get("spend", "0"), currency)
+            date.fromisoformat(r["date_start"]): Totals(
+                to_minor(r.get("spend", "0"), currency),
+                int(r.get("impressions", 0)),
+                counted(r.get("actions", []), LINK_CLICKS),
+                counted(r.get("actions", []), FORM_LEADS),
+            )
             for r in rows
         }
 
@@ -165,4 +203,3 @@ class LiveAccount(Graph):
             fields="ad_id,reach,clicks",
         )
         return {r["ad_id"]: (int(r.get("reach", 0)), int(r.get("clicks", 0))) for r in rows}
-

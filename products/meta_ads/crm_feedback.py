@@ -177,7 +177,11 @@ async def _send(
         )
         why = errors[0]
         await audit.record(
-            session, tenant_id, "launcher", "crm.failed", dataset,
+            session,
+            tenant_id,
+            "launcher",
+            "crm.failed",
+            dataset,
             after={"events": len(rows) - len(sent), "reason": why},
         )
     log.error("CRM events of tenant %s not sent: %s", tenant_id, why)
@@ -211,7 +215,11 @@ async def _newly_qualifies(ctx: TenantContext, now: datetime) -> bool:
     if month < MONTHLY_LEADS or not cohort or not low <= qualified / cohort <= high:
         return False
     await audit.record(
-        ctx.session, ctx.tenant_id, "launcher", "crm.qualifies", "conversion_leads",
+        ctx.session,
+        ctx.tenant_id,
+        "launcher",
+        "crm.qualifies",
+        "conversion_leads",
         after={"leads_28_days": month, "qualified": qualified, "of": cohort},
     )
     return True

@@ -51,10 +51,17 @@ class World:
     async def sign(self, **changes: Any) -> None:
         now = datetime.now(UTC)
         terms = {
-            "daily_cap": 20_000, "weekly_cap": 160_000, "monthly_cap": 700_000,
-            "max_step_pct": 20, "cooldown_hours": 72, "offers": ["demo"], "locations": ["AU"],
-            "mode": "supervised", "watchdog_may_pause": True,
-            "starts_at": now - timedelta(days=1), "ends_at": now + timedelta(days=300),
+            "daily_cap": 20_000,
+            "weekly_cap": 160_000,
+            "monthly_cap": 700_000,
+            "max_step_pct": 20,
+            "cooldown_hours": 72,
+            "offers": ["demo"],
+            "locations": ["AU"],
+            "mode": "supervised",
+            "watchdog_may_pause": True,
+            "starts_at": now - timedelta(days=1),
+            "ends_at": now + timedelta(days=300),
             **changes,
         }
         async with tenant_session(self.sessions["app"], self.tenant) as session:
@@ -66,20 +73,27 @@ class World:
         [(plan_id,)] = await self.sql(
             "INSERT INTO ad_plans (tenant_id, ads, status, content) "
             "VALUES (:t, :n, 'ready', CAST(:c AS jsonb)) RETURNING id",
-            n=ads, c=json.dumps(content),
+            n=ads,
+            c=json.dumps(content),
         )
         for n in range(ads):
             key = f"{self.tenant}/creatives/{plan_id}-{n}.png"
             self.files.files[key] = PNG + bytes([n])
             ad = {
-                "angle": "pain", "primary_text": f"Rosters in one place {'abcde'[n]}",
-                "headline": "Book a demo", "description": "See it", "image_headline": "Rosters",
-                "image_subline": "Book a demo", "claim_ids": [],
+                "angle": "pain",
+                "primary_text": f"Rosters in one place {'abcde'[n]}",
+                "headline": "Book a demo",
+                "description": "See it",
+                "image_headline": "Rosters",
+                "image_subline": "Book a demo",
+                "claim_ids": [],
             }
             await self.sql(
                 "INSERT INTO creatives (tenant_id, plan_id, content, verdict, reasons, image_key)"
                 " VALUES (:t, :p, CAST(:c AS jsonb), 'pass', '[]', :k)",
-                p=plan_id, c=json.dumps(ad), k=key,
+                p=plan_id,
+                c=json.dumps(ad),
+                k=key,
             )
         return UUID(str(plan_id))
 
@@ -111,8 +125,13 @@ class World:
     def complete(self) -> None:
         """Exactly one of everything, all on."""
         counts = {k: len(self.made(k)) for k in Kind}
-        assert counts == {Kind.LEAD_FORM: 1, Kind.CAMPAIGN: 1, Kind.AD_SET: 1,
-                          Kind.CREATIVE: 2, Kind.AD: 2}
+        assert counts == {
+            Kind.LEAD_FORM: 1,
+            Kind.CAMPAIGN: 1,
+            Kind.AD_SET: 1,
+            Kind.CREATIVE: 2,
+            Kind.AD: 2,
+        }
         for kind in (Kind.CAMPAIGN, Kind.AD_SET, Kind.AD):
             assert all(o.status is Status.ACTIVE for o in self.made(kind)), kind
 
@@ -162,18 +181,25 @@ async def world(
     config = policy.load_config().model_copy(update={"write_pace_seconds": 0})
     monkeypatch.setattr(policy, "load_config", lambda: config)
     await install(sessions["app"], a, discover()["meta_ads"])
-    ids = {"page_id": "77", "ad_account_id": "act_1", "consent_key": "ok",
-           "consent_text": "You may email me."}
+    ids = {
+        "page_id": "77",
+        "ad_account_id": "act_1",
+        "consent_key": "ok",
+        "consent_text": "You may email me.",
+    }
     await connect(sessions["admin"], a, ids, vault.Secret("sim"))
     await made.sql("UPDATE connections SET created_at = now() - interval '4 days'")
     await load_packs(sessions["admin"])
-    for key, value in (("privacy_url", "https://x.example/p"),
-                       ("booking_link", "https://x.example/b"),
-                       ("niche_pack", "care_software_au")):
+    for key, value in (
+        ("privacy_url", "https://x.example/p"),
+        ("booking_link", "https://x.example/b"),
+        ("niche_pack", "care_software_au"),
+    ):
         await made.sql(
             "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, confirmed_at)"
             " VALUES (:t, :k, CAST(:v AS jsonb), 'client', 'a', now())",
-            k=key, v=json.dumps(value),
+            k=key,
+            v=json.dumps(value),
         )
     await made.sign()
     await test_lead_followed_up(made.sql)
@@ -202,8 +228,12 @@ async def test_launch_creates_paused_and_switches_the_campaign_on_last(world: Wo
     assert await world.status(launch_id) == ("live", "")
     world.complete()
     assert world.meta.writes == WRITES
-    assert [k for step, k in order if step == "on"] == [Kind.AD, Kind.AD, Kind.AD_SET,
-                                                        Kind.CAMPAIGN]
+    assert [k for step, k in order if step == "on"] == [
+        Kind.AD,
+        Kind.AD,
+        Kind.AD_SET,
+        Kind.CAMPAIGN,
+    ]
     assert [step for step, _ in order] == ["create"] * 7 + ["on"] * 4
 
 
@@ -292,8 +322,12 @@ async def test_a_difference_from_the_plan_stops_before_anything_is_on(world: Wor
 async def test_two_objects_with_our_name_stop_the_launch(world: World) -> None:
     launch_id = await world.launched()
     [(name,)] = await world.sql("SELECT name FROM desired_objects WHERE seq = 1")
-    spec = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE",
-                "spend_cap_minor": 700_000}
+    spec = {
+        "objective": "leads",
+        "daily_budget_minor": 5000,
+        "special_ad_category": "NONE",
+        "spend_cap_minor": 700_000,
+    }
     for _ in range(2):
         await world.meta.create("act_1", Kind.CAMPAIGN, name, spec)
     await world.run()
@@ -450,8 +484,12 @@ async def test_live_client_requests() -> None:
 
     live = LiveMeta(vault.Secret("t"), "77", httpx.MockTransport(respond))
     assert await live.upload_image("act_1", PNG) == "abc"
-    campaign = {"objective": "leads", "daily_budget_minor": 5000, "special_ad_category": "NONE",
-                "spend_cap_minor": 700_000}
+    campaign = {
+        "objective": "leads",
+        "daily_budget_minor": 5000,
+        "special_ad_category": "NONE",
+        "spend_cap_minor": 700_000,
+    }
     await live.create("act_1", Kind.CAMPAIGN, "n", campaign)
     await live.create("act_1", Kind.AD_SET, "n", {"campaign_id": "9", "countries": ["AU"]})
     await live.create("act_1", Kind.AD, "n", {"ad_set_id": "9", "creative_id": "8"})
@@ -493,8 +531,99 @@ async def test_live_client_errors(status: int, body: Any, expected: type[Excepti
 async def test_live_lead_form_asks_for_consent_without_requiring_it() -> None:
     from products.meta_ads.meta.write import payload
 
-    spec = {"questions": [{"key": "staff_count", "label": "Staff?"}],
-            "privacy_url": "https://x/p", "follow_up_url": "https://x/b",
-            "consent_key": "ok", "consent_text": "You may email me."}
+    spec = {
+        "questions": [{"key": "staff_count", "label": "Staff?"}],
+        "privacy_url": "https://x/p",
+        "follow_up_url": "https://x/b",
+        "consent_key": "ok",
+        "consent_text": "You may email me.",
+    }
     [box] = json.loads(payload(Kind.LEAD_FORM, "n", spec, "77")["custom_disclaimer"])["checkboxes"]
     assert box["key"] == "ok" and not box["is_required"] and not box["is_checked_by_default"]
+
+
+async def test_a_reel_launches_as_a_video_ad_once_meta_has_processed_it(world: World) -> None:
+    plan_id = await world.plan(1)
+    world.files.files["reel.mp4"] = b"video"
+    ad = {
+        "angle": "reel",
+        "primary_text": "Rosters in one place",
+        "headline": "Book a demo",
+        "description": "See it",
+        "claim_ids": [],
+    }
+    await world.sql(
+        "INSERT INTO reels (tenant_id, clip_id, form, photo_ids, status, video_key) "
+        "VALUES (:t, gen_random_uuid(), '{}', '[]', 'approved', 'reel.mp4')"
+    )
+    await world.sql(
+        "INSERT INTO creatives (tenant_id, plan_id, content, verdict, reasons, video_key) "
+        "VALUES (:t, :p, CAST(:c AS jsonb), 'pass', '[]', 'reel.mp4')",
+        p=plan_id,
+        c=json.dumps(ad),
+    )
+    uploads, picture = [], world.meta.video_picture
+    upload = world.meta.upload_video
+
+    async def uploading(account: str, data: bytes) -> str:
+        uploads.append(data)
+        return await upload(account, data)
+
+    async def not_yet(video_id: str) -> bytes | None:
+        return None
+
+    world.meta.upload_video, world.meta.video_picture = uploading, not_yet  # type: ignore[method-assign]
+    launch_id = await world.request(plan_id)
+    await world.run()
+    assert await world.status(launch_id) == ("requested", "waiting for Meta to process the video")
+    assert not world.delivering()
+    world.meta.video_picture = picture  # type: ignore[method-assign]
+    await world.run()
+    assert (await world.status(launch_id))[0] == "live"
+    assert uploads == [b"video"]
+    stories = [o.raw["object_story_spec"] for o in world.made(Kind.CREATIVE)]
+    [video] = [s["video_data"] for s in stories if "video_data" in s]
+    assert video["video_id"] and video["image_hash"] and video["message"] == ad["primary_text"]
+
+
+async def test_a_reel_discarded_after_the_request_is_not_uploaded(world: World) -> None:
+    plan_id = await world.plan(1)
+    world.files.files["reel.mp4"] = b"video"
+    ad = {"angle": "reel", "primary_text": "Rosters in one place", "headline": "Book a demo",
+          "description": "See it", "claim_ids": []}  # fmt: skip
+    await world.sql(
+        "INSERT INTO reels (tenant_id, clip_id, form, photo_ids, status, video_key) "
+        "VALUES (:t, gen_random_uuid(), '{}', '[]', 'approved', 'reel.mp4')"
+    )
+    await world.sql(
+        "INSERT INTO creatives (tenant_id, plan_id, content, verdict, reasons, video_key) "
+        "VALUES (:t, :p, CAST(:c AS jsonb), 'pass', '[]', 'reel.mp4')",
+        p=plan_id,
+        c=json.dumps(ad),
+    )
+    launch_id = await world.request(plan_id)
+    await world.sql("UPDATE reels SET status = 'discarded'")
+    await world.run()
+    status, why = await world.status(launch_id)
+    assert status == "blocked" and "no longer approved" in why
+    assert not world.made(Kind.CREATIVE)
+
+
+async def test_live_video_requests() -> None:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "cdn.test":
+            return httpx.Response(200, content=PNG)
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "55"})
+        state = {"video_status": "ready" if len(seen) > 2 else "processing"}
+        return httpx.Response(200, json={"status": state, "picture": "https://cdn.test/p.jpg"})
+
+    live = LiveMeta(vault.Secret("t"), "77", httpx.MockTransport(respond))
+    assert await live.upload_video("act_1", b"video") == "55"
+    assert seen[0].url.path.endswith("/act_1/advideos") and b'name="source"' in seen[0].content
+    assert await live.video_picture("55") is None
+    assert await live.video_picture("55") == PNG
+    assert "authorization" not in seen[-1].headers

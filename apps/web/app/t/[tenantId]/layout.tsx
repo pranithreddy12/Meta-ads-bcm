@@ -7,9 +7,17 @@ import { useApi } from "../../useApi";
 type Switch = { id: string; reason: string; by_operator: boolean };
 const PAGES = [
   ["", "Home"],
+  ["review", "Weekly review"],
   ["leads", "Leads"],
   ["ads", "Ads"],
   ["brain", "Business Brain"],
+  ["research", "Research"],
+  ["strategy", "Strategy"],
+  ["claude", "Claude's choices"],
+  ["posts", "Posts"],
+  ["files", "Photos and clips"],
+  ["reels", "Reels"],
+  ["recommendations", "Recommendations"],
   ["limits", "Limits"],
   ["activity", "Activity"],
   ["onboarding", "Setup and billing"],

@@ -1,6 +1,6 @@
 # Live test
 
-Five stages. **Each needs the owner's approval before it starts**, and a yes for one stage is
+Six stages. **Each needs the owner's approval before it starts**, and a yes for one stage is
 not a yes for the next. Nothing below has been run against real Meta. Stop at the first
 surprise and write down what you saw.
 
@@ -128,3 +128,23 @@ Set `META_TEST_EVENT_CODE` to the code in Events Manager's Test Events tab, and
   wrapper, permission or reply shape may be wrong on our side.
 - [ ] Remove `META_TEST_EVENT_CODE` and set `META_LIVE_WRITE=0`. Test events still count in
   Meta's data.
+
+## F. Claude acts on the real account
+
+Only after stages A to D pass, with `AI_MODE=live`. It spends real money without a click in the
+last step. Set `META_CLAUDE_AD_ACCOUNTS=act_<the account>` for the API and worker (not before),
+with `META_LIVE_WRITE=1`. Use an account that was never used with the pretend one.
+
+- [ ] Smallest mandate that is useful, for example daily A$20, weekly A$150, monthly A$400.
+- [ ] `python -m apps.set_mode TENANT_ID supervised`. For a week, read "Claude's choices" each
+  day. Nothing public or that spends happens without your click.
+- [ ] Both the pages "Claude's choices" and "Recommendations" say this is a real ad account.
+- [ ] Launch the first ads yourself from the Ads page.
+- [ ] Approve one piece of advice and compare Ads Manager with what was shown.
+- [ ] Before autopilot: read every ad and post Claude wrote that week. Would you have published
+  each one? If not, stay supervised.
+- [ ] `python -m apps.set_mode TENANT_ID autopilot reviewed`. Check Ads Manager twice a day for
+  a week.
+
+To stop: "Pause everything" on the dashboard. To lock Claude out again, empty
+`META_CLAUDE_AD_ACCOUNTS` and restart the API and worker.

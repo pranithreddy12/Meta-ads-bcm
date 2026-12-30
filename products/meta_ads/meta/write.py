@@ -3,7 +3,9 @@ ad creative and Page lead form references and the Python SDK, read 2026-12-24.
 
 Not verified until a real launch: that the stored token may create lead forms (the guide uses a
 Page token), that lead forms can be listed, the shape of the image upload reply, and that
-daily_budget is in minor units."""
+daily_budget is in minor units. For video (advideos, Video and AdCreativeVideoData references,
+read 2026-12-30): that processing shows as status.video_status, and that video_data reads back as
+sent. If it does not, the launch stops with everything paused."""
 
 import asyncio
 import base64
@@ -144,9 +146,21 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
                 "value": {"lead_gen_form_id": spec["form_id"]},
             },
         }
+        story: dict[str, Any] = {"link_data": link_data}
+        if spec.get("video_id"):
+            story = {
+                "video_data": {
+                    "video_id": spec["video_id"],
+                    "image_hash": spec["image_hash"],
+                    "message": spec["primary_text"],
+                    "title": spec["headline"],
+                    "link_description": spec["description"],
+                    "call_to_action": link_data["call_to_action"],
+                }
+            }
         return {
             "name": name,
-            "object_story_spec": j({"page_id": page_id, "link_data": link_data}),
+            "object_story_spec": j({"page_id": page_id, **story}),
             "degrees_of_freedom_spec": j(
                 {"creative_features_spec": {f: {"enroll_status": "OPT_OUT"} for f in NO_CHANGES}}
             ),
@@ -166,12 +180,18 @@ class LiveMeta(Checks):
         self.transport, self.graph = transport, Graph(transport)
         self.token, self.page_id = token, _number(page_id)
 
-    async def _post(self, path: str, data: dict[str, str]) -> dict[str, Any]:
+    async def _post(
+        self, path: str, data: dict[str, str], video: bytes | None = None
+    ) -> dict[str, Any]:
+        files = {"source": ("reel.mp4", video, "video/mp4")} if video else None
         try:
-            async with httpx.AsyncClient(transport=self.transport, timeout=30) as client:
+            async with httpx.AsyncClient(
+                transport=self.transport, timeout=300 if video else 30
+            ) as client:
                 response = await client.post(
                     f"{GRAPH}/{path}",
                     data=data,
+                    files=files,
                     headers={"Authorization": f"Bearer {self.token.reveal()}"},
                 )
         except httpx.TransportError as error:
@@ -201,9 +221,32 @@ class LiveMeta(Checks):
             raise MetaError("the image upload reply had no hash")
         return found
 
-    async def create(
-        self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]
-    ) -> str:
+    async def upload_video(self, account_id: str, video: bytes) -> str:
+        body = await self._post(f"{act(account_id)}/advideos", {}, video)
+        if not str(body.get("id", "")).isdigit():
+            raise MetaError("the video upload reply had no id")
+        return str(body["id"])
+
+    async def video_picture(self, video_id: str) -> bytes | None:
+        try:
+            found = await self.graph.get(self.token, _number(video_id), fields="status,picture")
+            state = found.get("status", {}).get("video_status")
+            if state == "error":
+                raise MetaError("Meta could not process the video")
+            if state != "ready":
+                return None
+            url = str(found["picture"])
+            if not url.startswith("https://"):
+                raise MetaError("the video has no picture")
+            # Meta's file server: no token goes with it.
+            async with httpx.AsyncClient(transport=self.transport, timeout=30) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+        except (httpx.HTTPError, KeyError) as error:
+            raise MetaError(f"could not read the video: {type(error).__name__}") from error
+        return response.content
+
+    async def create(self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]) -> str:
         edge = (
             f"{self.page_id}/leadgen_forms"
             if kind is Kind.LEAD_FORM
@@ -287,4 +330,3 @@ class LiveMeta(Checks):
         )
         if body.get("events_received") != len(events):  # the reply's shape is unverified
             raise MetaError("Meta did not confirm receiving the events")
-

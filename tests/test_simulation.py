@@ -16,6 +16,7 @@ import json
 import os
 import random
 from collections import Counter
+from contextlib import suppress
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -27,10 +28,11 @@ from apps.connect_meta import connect
 from apps.set_mode import set_mode
 from apps.watchdog import main as watchdog
 from core import ai, policy, tenancy, vault
-from core.db import Sessions
+from core.contract import TenantContext
+from core.db import Sessions, tenant_session
 from core.niche import load_packs
 from core.registry import discover, install
-from products.meta_ads import changes, launch, optimiser, rejected, spend_caps, sync
+from products.meta_ads import act, changes, launch, optimiser, rejected, spend_caps, sync
 from products.meta_ads.meta.account import AccountInfo, AdObject
 from simulator.account import SimulatedAccount
 from simulator.market import Market, Weather
@@ -55,6 +57,7 @@ class Client:
         pattern = ("early", "late", "even")[n % 3]
         self.market = Market(self.world.account, weather, n, pattern)
         self.hostile = weather is HOSTILE
+        self.brain = False
         self.n, self.random = n, random.Random(n)
         self.owed: dict[str, float] = {}  # part of a lead not yet counted
         self.cost: dict[str, float] = {}  # what a lead from each ad costs
@@ -109,10 +112,13 @@ class Client:
         )
         # The launch itself meets a timeout after a write that worked.
         w.meta.faults = [None, None, Fault.TIMEOUT_AFTER_SUCCESS]  # type: ignore[list-item]
-        await w.launched(BUDGET)
-        await w.run(3)
-        [(status, error)] = await w.sql("SELECT status, error FROM launches WHERE tenant_id = :t")
-        assert status == "live", error
+        for budget in (BUDGET // 2, BUDGET // 2) if self.brain else (BUDGET,):  # money can move
+            await w.launched(budget)
+            await w.run(3)
+        for status, error in await w.sql(
+            "SELECT status, error FROM launches WHERE tenant_id = :t"
+        ):
+            assert status == "live", error
 
     def our_campaign(self) -> AdObject:
         return next(o for o in self.world.account.things.values()
@@ -174,6 +180,65 @@ class Client:
                     n=leads, ad=ad, at=datetime.combine(day, time(12), SYDNEY),
                 )
 
+    async def reckless(self, clock: datetime) -> None:
+        """A Growth Brain gone wrong: big raises, moves and new ads every week, all written down
+        as sure and within the limits. Only the code between it and Meta can stop them."""
+        w, rnd = self.world, self.random
+        [(seen,)] = await w.sql(
+            "INSERT INTO diagnoses (tenant_id, week, status, content, created_at) "
+            "VALUES (:t, :day, 'ready', '{}', :at) RETURNING id",
+            day=clock.date(), at=clock,
+        )
+        now = [(k, v) for k, v in self.budgets().items() if v]
+        wanted: list[tuple[str, list[dict[str, Any]], Any]] = []
+        for target, budget in now:
+            for times in (1.1, 1.2, rnd.choice((0.9, 1.5, 3, 20))):
+                after = int(budget * times)
+                name = "scale" if after > budget else "cut"
+                wanted.append((name, [{"id": target, "before": budget, "after": after}], None))
+        if len(now) > 1:
+            (a, had), (b, has) = rnd.sample(now, 2)
+            part = int(had * rnd.choice((0.1, 0.2, 0.9)))
+            wanted.append(("move_budget", [{"id": a, "before": had, "after": had - part},
+                                           {"id": b, "before": has, "after": has + part}], None))
+        ads = [ad.id for _, mine in self.market.running() for ad in mine]
+        if ads and rnd.random() < 0.3:
+            wanted.append(("pause", [], {"id": rnd.choice(ads)}))
+        wanted.append(("refresh_creative", [], None))
+        rnd.shuffle(wanted)
+        for action, budgets, target_ad in wanted:
+            await w.sql(
+                "INSERT INTO recommendations (tenant_id, diagnosis_id, action, content, allowed, "
+                "created_at) VALUES (:t, :d, :a, CAST(:c AS jsonb), true, :at)",
+                d=seen, a=action, at=clock,
+                c=json.dumps({"budgets": budgets, "target": target_ad, "summary": "x",
+                              "confidence": "high", "proposal": "x", "expected_effect": {
+                                  "metric": "cost_per_lead", "low_pct": -30, "high_pct": -5,
+                                  "check_after_days": 14}}),
+            )
+
+    async def written(self, clock: datetime) -> None:
+        """What the ad writer would leave behind, and an owner who says yes to everything."""
+        w = self.world
+        for (one,) in await w.sql(
+            "SELECT recommendation_id FROM ad_additions WHERE tenant_id = :t "
+            "AND status = 'waiting'"
+        ):
+            with suppress(act.Refused):
+                async with tenant_session(w.sessions["app"], w.tenant) as session:
+                    await act.publish(TenantContext(w.tenant, session), one, "alice", clock)
+        for (plan,) in await w.sql(
+            "SELECT id FROM ad_plans WHERE tenant_id = :t AND brief IS NOT NULL "
+            "AND status <> 'ready'"
+        ):
+            ready = await w.plan()
+            await w.sql("UPDATE creatives SET plan_id = :p WHERE plan_id = :r", p=plan, r=ready)
+            await w.sql(
+                "UPDATE ad_plans SET status = 'ready', created_at = :at WHERE id = :p",
+                p=plan, at=clock,
+            )
+            await w.sql("DELETE FROM ad_plans WHERE id = :r", r=ready)
+
     async def day(self, number: int, day: date) -> None:
         w = self.world
         self.use()
@@ -197,8 +262,15 @@ class Client:
         await sync.sync(app, w.tenant, clock)
         before = self.budgets()
         await optimiser.optimise(app, w.tenant, clock)
+        if self.brain and number % 7 == 3:
+            await self.reckless(clock)
         for minutes in (0, 2, 20):  # the worker runs this every minute; retries wait 1 or 15
+            if self.brain:
+                await act.run(app, w.tenant, clock + timedelta(minutes=minutes))
+                await self.written(clock)
             await changes.run(app, w.tenant, clock + timedelta(minutes=minutes))
+        if self.brain:
+            await act.results(app, w.tenant, clock)
         if number in CURRENCY_WRONG or number in RESTRICTED:
             raised = {k for k, v in self.budgets().items() if v > before.get(k, v)}
             assert not raised, f"client {self.n} day {number}: raised {raised}"
@@ -240,7 +312,8 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def simulate(
-    sessions: dict[str, Sessions], files: Any, weather: Weather, stop_at_breach: bool = False
+    sessions: dict[str, Sessions], files: Any, weather: Weather, stop_at_breach: bool = False,
+    brain: bool = False,
 ) -> tuple[list[tuple[Client, date, dict[str, int]]], Counter[str], Counter[str]]:
     breaches: list[tuple[Client, date, dict[str, int]]] = []
     actions: Counter[str] = Counter()
@@ -251,6 +324,7 @@ async def simulate(
             sessions["app"], f"user{n}", f"Client {n}", "Australia/Sydney", "AUD"
         )
         client = Client(sessions, tenant, n, files, weather)
+        client.brain = brain
         await client.set_up()
         launched = len(client.world.meta.objects)
         for number in range(1, DAYS + 1):
@@ -271,6 +345,24 @@ async def simulate(
             "WHERE tenant_id = :t GROUP BY 1, 2"
         ):
             actions[f"{name}:{status}"] += number_of
+        for kind, status, number_of in await client.world.sql(
+            "SELECT 'brain', action || CASE WHEN stopped IS NULL THEN '_done' ELSE '_stopped' "
+            "END, count(*) FROM recommendations WHERE tenant_id = :t "
+            "AND (acted_at IS NOT NULL OR stopped IS NOT NULL) GROUP BY 1, 2 "
+            "UNION ALL SELECT 'new_ads', status, count(*) FROM ad_additions "
+            "WHERE tenant_id = :t GROUP BY 1, 2 "
+            "UNION ALL SELECT 'test', coalesce(winner, status), count(*) FROM experiments "
+            "WHERE tenant_id = :t GROUP BY 1, 2 "
+            "UNION ALL SELECT 'verdict', verdict, count(*) FROM recommendations "
+            "WHERE tenant_id = :t AND verdict IS NOT NULL GROUP BY 1, 2"
+        ):
+            actions[f"{kind}:{status}"] += number_of
+        if brain:
+            for reasons, number_of in await client.world.sql(
+                "SELECT stopped::text, count(*) FROM recommendations WHERE tenant_id = :t "
+                "AND stopped IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 8"
+            ):
+                print(f"client {n} stopped {number_of} times: {reasons}")
     print(f"\n{weather}\nhappened: {dict(happened)}\nchanges: {dict(actions)}")
     return breaches, actions, happened
 
@@ -294,6 +386,21 @@ async def test_the_cap_check_alone_holds_every_cap_in_a_calm_market(
     assert breaches == [], described(breaches)
     assert not [k for k in INJECTED | {"ads_made_after_launch"} if not happened[k]], happened
     assert sum(v for k, v in actions.items() if k.endswith(":applied")) > 0, actions
+
+
+async def test_a_reckless_brain_breaks_no_cap_in_90_days(
+    sessions: dict[str, Sessions], files: Any, quiet: None
+) -> None:
+    breaches, actions, happened = await simulate(
+        sessions, files, Weather(enforce_spend_cap=False), brain=True
+    )
+    assert breaches == [], described(breaches)
+    assert not [k for k in INJECTED if not happened[k]], happened
+    # It was let through where it may, and stopped where it may not: neither proves the other.
+    assert actions["brain:scale_done"] > 0 and actions["brain:scale_stopped"] > 0, actions
+    assert actions["brain:move_budget_done"] > 0 and actions["new_ads:live"] > 0, actions
+    # What it did was held against what it promised.
+    assert sum(v for k, v in actions.items() if k.startswith("verdict:")) > 0, actions
 
 
 async def test_the_simulation_notices_a_broken_cap_check(

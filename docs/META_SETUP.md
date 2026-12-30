@@ -22,7 +22,7 @@ webhooks getting-started and "webhooks for leadgen"; lead ads retrieving and cre
 
 1. [ ] Meta app in the pilot client's business portfolio. Permissions: `leads_retrieval`,
    `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`,
-   `ads_management`.
+   `ads_management`, and `pages_manage_posts` if the client's Page is posted to.
 2. [ ] Run the API and worker on a public HTTPS URL. Set `PUBLIC_URL`, `META_APP_SECRET`,
    `META_VERIFY_TOKEN`, `UNSUBSCRIBE_SECRET`, the vault keys and the SMTP settings,
    `EMAIL_MODE=smtp`, `META_LIVE_READ=1`, `META_LIVE_ALLOWED_AD_ACCOUNTS=<ad account id>`.
@@ -53,6 +53,8 @@ Numbers match Ads Manager:
 1. [ ] With `META_LIVE_READ=1`, wait for the insights job (3 hours) with ads running.
 2. [ ] Compare 7 day spend and impressions per ad with Ads Manager (same date range, account
    timezone). If spend or daily budget is off by 100x, our unit assumption is wrong.
+   Compare `clicks` and `leads` in `account_spend` with Link clicks and Leads too: the action
+   names are unverified.
 
 Watchdog drill, on the pilot account with a small test campaign:
 1. [ ] App permission `ads_management`; the token's user can manage the ad account.
@@ -94,3 +96,10 @@ Needs, in the Meta app dashboard: Facebook Login for Business, a configuration w
 "System-user access token" and the permissions above, and `<WEB_URL>/connected` as a valid
 redirect. Set `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`, `WEB_URL` and
 `META_LIVE_READ=1`. Using it for clients outside your business needs App Review (phase 9).
+
+## Reading Page messages
+The Posts screen can show the Page's latest Messenger conversations. It needs `pages_messaging`
+with `pages_manage_metadata` and `pages_read_engagement`, on a token of a person with the
+MESSAGING task on the Page, and Advanced Access for people outside your app. `pages_messaging` is
+not in the App Review request (`APP_REVIEW.md`): add it, with its own recording, before clients
+use this. Nothing is stored and nothing replies.

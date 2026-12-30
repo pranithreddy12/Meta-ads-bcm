@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 
-from core import alerts, audit, brain, mandates, niche, policy, storage
+from core import ai, alerts, audit, brain, mandates, niche, policy, storage
 from core.contract import ActionKind, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import compliance, ingest, optimiser, sync
@@ -30,7 +30,7 @@ from products.meta_ads.meta.client import (
     RateLimited,
     Status,
 )
-from products.meta_ads.meta.leads import may_read_live, may_write_live
+from products.meta_ads.meta.leads import may_claude_act_live, may_read_live, may_write_live
 from products.meta_ads.meta.write import LiveMeta
 
 log = logging.getLogger(__name__)
@@ -43,6 +43,10 @@ class Blocked(Exception): ...
 
 
 class Mismatch(Exception): ...
+
+
+class Processing(Exception):
+    """Meta is still working on a video. Not an error: look again shortly."""
 
 
 def action(row: Any, creatives: list[str]) -> ProposedAction:
@@ -62,7 +66,9 @@ def action(row: Any, creatives: list[str]) -> ProposedAction:
 
 def wording(ads: Sequence[Mapping[str, Any]], questions: Sequence[Mapping[str, Any]]) -> str:
     """Everything a reader of the ads and the form would see, for the category rules."""
-    parts = [str(v) for ad in ads for k, v in ad.items() if k not in ("claim_ids", "angle")]
+    parts = [
+        str(v) for ad in ads for k, v in ad.items() if k not in ("claim_ids", "angle", "round")
+    ]
     return " . ".join(parts + [str(q["label"]) for q in questions])
 
 
@@ -98,8 +104,10 @@ async def request(
     ads = (
         await ctx.session.execute(
             text(
-                "SELECT id, content, image_key FROM creatives "
-                "WHERE plan_id = :p AND verdict = 'pass' ORDER BY created_at, id"
+                "SELECT id, content, image_key, video_key FROM creatives c "
+                "WHERE plan_id = :p AND verdict = 'pass' AND (video_key IS NULL OR EXISTS "
+                "(SELECT 1 FROM reels r WHERE r.video_key = c.video_key "
+                "AND r.status = 'approved')) ORDER BY created_at, id"
             ),
             {"p": plan_id},
         )
@@ -179,9 +187,8 @@ async def request(
     ]
     for ad in ads:
         content = {k: ad.content[k] for k in ("primary_text", "headline", "description")}
-        objects.append(
-            (Kind.CREATIVE, named(Kind.CREATIVE), {**content, "image_key": ad.image_key})
-        )
+        media = {"video_key": ad.video_key} if ad.video_key else {"image_key": ad.image_key}
+        objects.append((Kind.CREATIVE, named(Kind.CREATIVE), {**content, **media}))
         objects.append((Kind.AD, named(Kind.AD), {"creative_id_of": str(ad.id)}))
 
     row = {
@@ -241,6 +248,56 @@ def client_for(conn: ingest.Connection) -> MetaClient:
     return simulated_writer
 
 
+def simulated(conn: ingest.Connection) -> bool:
+    """Would writes to this account go to the simulator? Recommendations may act on no other."""
+    try:
+        return client_for(conn) is simulated_writer
+    except ingest.NotAllowed:
+        return False
+
+
+def may_act(conn: ingest.Connection) -> bool:
+    """May advice and Claude's picks be carried out on this account? On the pretend one, or on a
+    real one that was switched on for it."""
+    return may_claude_act_live(conn.ids.get("ad_account_id", "")) or simulated(conn)
+
+
+async def brain_drives(ctx: TenantContext) -> str | None:
+    """The mode, when Claude picks this business's steps and they are carried out
+    (docs/BRAIN.md). None with AI off, in shadow, and on a real ad account not switched on."""
+    if ai.backend is None:
+        return None
+    conn = await ingest.connection(ctx)
+    if conn is not None and not may_act(conn):
+        return None
+    found = policy.effective_mode(await policy.load_controls(ctx, "meta_ads", datetime.now(UTC)))
+    return None if found == "shadow" else found
+
+
+async def owner_has_launched(ctx: TenantContext) -> bool:
+    """The owner approved a first launch themselves, on this account and with the same kind of
+    money, so later ads may go out without them. A pretend launch earns no trust with real
+    money."""
+    conn = await ingest.connection(ctx)
+    if conn is None:
+        return False
+    return bool(
+        await ctx.session.scalar(
+            text(
+                "SELECT EXISTS (SELECT FROM launches WHERE status = 'live' "
+                "AND approved_by <> 'brain' AND account_id = :a AND real = :real)"
+            ),
+            {"a": conn.ids.get("ad_account_id"), "real": not simulated(conn)},
+        )
+    )
+
+
+async def claude_may_release(ctx: TenantContext) -> bool:
+    """May something go out on Claude's say-so alone? Asked when it picks, and again just before
+    what it approved is sent: the account, the switches or the mode may have changed since."""
+    return await brain_drives(ctx) == "autopilot" and await owner_has_launched(ctx)
+
+
 def reader_for(conn: ingest.Connection) -> MetaClient:
     """For reads only, so a real account we may not write to can still be checked."""
     account = conn.ids["ad_account_id"]
@@ -267,7 +324,7 @@ class Run:
             found = await session.execute(
                 text(
                     "SELECT id, seq, kind, name, spec, meta_id FROM desired_objects "
-                    "WHERE launch_id = :l ORDER BY seq"
+                    "WHERE launch_id = :l AND NOT spec ? 'dropped' ORDER BY seq"
                 ),
                 {"l": self.launch["id"]},
             )
@@ -275,6 +332,13 @@ class Run:
             self.creatives = [
                 o["spec"]["creative_id_of"] for o in self.objects if o["kind"] == Kind.AD
             ]
+            # A reel discarded since it was chosen is not uploaded.
+            for spec in (o["spec"] for o in self.objects if not o["meta_id"]):
+                if "video_key" in spec and not await session.scalar(
+                    text("SELECT 1 FROM reels WHERE video_key = :v AND status = 'approved'"),
+                    {"v": spec["video_key"]},
+                ):
+                    raise Blocked("a reel in these ads is no longer approved")
             # A claim revoked since the ad was written takes the ad with it.
             claims = await brain.approved_claims(ctx)
             facts = await brain.confirmed_facts(ctx)
@@ -286,31 +350,36 @@ class Run:
                     text("SELECT content FROM creatives WHERE id = :id"), {"id": creative_id}
                 )
                 cited = content.pop("claim_ids")
-                content.pop("angle")
+                content.pop("round", None)  # what a round changed: not words of the ad
+                rules = compliance.load_rules()
+                if content.pop("angle") == "reel":
+                    rules = compliance.for_fields(rules, content)
                 verdict, reasons = compliance.check(
                     content,
                     cited,
                     claims,
                     support,
                     pack.banned_phrases if pack else [],
-                    compliance.load_rules(),
+                    rules,
                 )
                 if verdict != "pass":
                     raise Blocked(f"an ad no longer passes the checks: {'; '.join(reasons)}")
                 words.append(content)
-            form = self.objects[0]["spec"]
-            wrong = compliance.check_form(
-                form["questions"],
-                form["consent_text"],
-                pack.banned_phrases if pack else [],
-                support,
-                compliance.load_rules(),
-            )
-            if wrong:
-                raise Blocked(f"the lead form no longer passes the checks: {'; '.join(wrong)}")
+            questions = []
+            for form in (o["spec"] for o in self.objects if o["kind"] == Kind.LEAD_FORM):
+                wrong = compliance.check_form(
+                    form["questions"],
+                    form["consent_text"],
+                    pack.banned_phrases if pack else [],
+                    support,
+                    compliance.load_rules(),
+                )
+                if wrong:
+                    raise Blocked(f"the lead form no longer passes the checks: {'; '.join(wrong)}")
+                questions += form["questions"]
             campaign = self.objects[1]["spec"]
             decided, doubt = compliance.category(
-                wording(words, form["questions"]), "NONE", compliance.load_rules()
+                wording(words, questions), "NONE", compliance.load_rules()
             )
             # A person's answer stands while the rules are unsure; a clear rule overrides it.
             unanswered = decided is None and campaign.get("category_by") == "rules"
@@ -359,7 +428,11 @@ class Run:
         if obj["kind"] == Kind.AD_SET:
             spec["campaign_id"] = self.meta_id(1)
         elif obj["kind"] == Kind.CREATIVE:
-            spec["form_id"] = self.meta_id(0)
+            # The newest form made before it: a changed form is for the ads that come after.
+            forms = [o for o in self.objects if o["kind"] == Kind.LEAD_FORM and o["meta_id"]]
+            spec["form_id"] = next(
+                (f["meta_id"] for f in reversed(forms) if f["seq"] < obj["seq"]), None
+            )
         elif obj["kind"] == Kind.AD:
             spec["ad_set_id"] = self.meta_id(2)
             spec["creative_id"] = self.meta_id(obj["seq"] - 1)
@@ -379,8 +452,12 @@ class Run:
                 await self.cap(obj)
             spec = self.spec(obj)
             if kind is Kind.CREATIVE:
+                if "video_key" in spec:
+                    image = await self.video(obj)
+                    spec = self.spec(obj)
+                else:
+                    image = await storage.store().get(spec.pop("image_key"))
                 await self.gate()
-                image = await storage.store().get(spec.pop("image_key"))
                 spec["image_hash"] = await self.client.upload_image(self.account, image)
                 await self.wrote(obj["name"], "image")
                 await self.keep(obj, "image_hash", spec["image_hash"])
@@ -393,6 +470,20 @@ class Run:
                 {"m": meta_id, "id": obj["id"]},
             )
         obj["meta_id"] = meta_id
+
+    async def video(self, obj: dict[str, Any]) -> bytes:
+        """Uploads it once, then returns Meta's picture of it, which the ad needs."""
+        video_id = obj["spec"].get("video_id")
+        if not video_id:
+            await self.gate()
+            data = await storage.store().get(obj["spec"]["video_key"])
+            video_id = await self.client.upload_video(self.account, data)
+            await self.wrote(obj["name"], "video")
+            await self.keep(obj, "video_id", video_id)
+        picture = await self.client.video_picture(video_id)
+        if picture is None:
+            raise Processing("waiting for Meta to process the video")
+        return picture
 
     async def cap(self, obj: dict[str, Any]) -> None:
         """The new campaign's share of what is left this month, taken from the others first."""
@@ -537,7 +628,12 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
                 conn = await ingest.connection(TenantContext(tenant_id, session))
             if conn is None or conn.ids.get("ad_account_id") != account:
                 raise Blocked("the ad account is no longer connected")
-            work = Run(app, tenant_id, launch, client_for(conn))
+            if launch["approved_by"] == "brain":
+                async with tenant_session(app, tenant_id) as session:
+                    if not await claude_may_release(TenantContext(tenant_id, session)):
+                        raise Blocked("Claude may no longer launch this without your click")
+            client = client_for(conn)
+            work = Run(app, tenant_id, launch, client)
             await sync.sync(app, tenant_id)  # caps and account health are judged on fresh data
             await work.load()
             async with tenant_session(app, tenant_id) as session:
@@ -548,6 +644,20 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
                 await work.ensure(obj)
             await work.verify()
             await work.activate()
+        except Processing as error:
+            if launch["created_at"] < datetime.now(UTC) - timedelta(days=1):
+                why = "Meta never got the video ready"
+                await _finish(app, tenant_id, launch["id"], "failed", why)
+                return
+            async with tenant_session(app, tenant_id) as session:
+                await session.execute(
+                    text("UPDATE launches SET not_before = :t, error = :e WHERE id = :id"),
+                    {
+                        "t": datetime.now(UTC) + timedelta(minutes=1),
+                        "e": str(error),
+                        "id": launch["id"],
+                    },
+                )
         except Blocked as error:
             await _finish(app, tenant_id, launch["id"], "blocked", str(error))
         except Mismatch as error:
@@ -579,6 +689,11 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             )
         else:
             await count_error(app, tenant_id, account, 0)
+            async with tenant_session(app, tenant_id) as session:
+                await session.execute(
+                    text("UPDATE launches SET real = :r WHERE id = :id"),
+                    {"r": client is not simulated_writer, "id": launch["id"]},
+                )
             await _finish(app, tenant_id, launch["id"], "live", None)
 
 
@@ -586,13 +701,14 @@ async def retry(ctx: TenantContext, launch_id: UUID, user: str) -> bool:
     """The owner looked at a stopped launch and says go again. Restarts the write queue."""
     account = await ctx.session.scalar(
         text(
-            "UPDATE launches SET status = 'requested', error = NULL, not_before = now() "
+            "UPDATE launches SET status = 'requested', error = NULL, not_before = now(), "
+            "approved_by = :u "
             "WHERE id = :id AND status IN ('blocked', 'mismatch', 'failed') "
             "AND approved_by <> 'live test' AND NOT EXISTS "  # a test is never switched on
             "(SELECT FROM launches o WHERE o.plan_id = launches.plan_id AND o.id <> :id "
             "AND o.status IN ('requested', 'live')) RETURNING account_id"
         ),
-        {"id": launch_id},
+        {"id": launch_id, "u": user},
     )
     if account is None:
         return False

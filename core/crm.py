@@ -13,6 +13,9 @@ from core.contract import TenantContext
 from core.events import emit
 
 STAGES = ("new", "contacted", "qualified", "booked", "won", "lost")
+LOST_REASONS = ("price", "timing", "no_reply", "not_a_fit", "competitor", "other")
+# Stages these set say nothing about how fast a person answered.
+AUTOMATIC = ("system", "followup")
 
 
 @dataclass(frozen=True)
@@ -114,16 +117,34 @@ async def get_lead(ctx: TenantContext, lead_id: UUID) -> dict[str, Any] | None:
 
 
 async def set_stage(
-    ctx: TenantContext, lead_id: UUID, stage: str, by: str, publish: bool = True
+    ctx: TenantContext,
+    lead_id: UUID,
+    stage: str,
+    by: str,
+    publish: bool = True,
+    reason: str | None = None,
+    value_minor: int | None = None,
 ) -> None:
+    """`reason` goes with a lost lead, `value_minor` (what the sale was worth) with a won one."""
     if stage not in STAGES:
         raise ValueError(f"unknown stage {stage}")
+    if reason is not None and (stage != "lost" or reason not in LOST_REASONS):
+        raise ValueError("a reason is one of the known ones, for a lost lead")
+    if value_minor is not None and (stage != "won" or value_minor <= 0):
+        raise ValueError("a value is more than zero, for a won lead")
     stage_id = await ctx.session.scalar(
         text(
-            "INSERT INTO lead_stages (tenant_id, lead_id, stage, set_by, created_at) "
-            "VALUES (:t, :l, :s, :by, clock_timestamp()) RETURNING id"
+            "INSERT INTO lead_stages (tenant_id, lead_id, stage, set_by, created_at, reason, "
+            "value_minor) VALUES (:t, :l, :s, :by, clock_timestamp(), :r, :v) RETURNING id"
         ),
-        {"t": ctx.tenant_id, "l": lead_id, "s": stage, "by": by},
+        {
+            "t": ctx.tenant_id,
+            "l": lead_id,
+            "s": stage,
+            "by": by,
+            "r": reason,
+            "v": value_minor,
+        },
     )
     if publish:
         payload = {"lead_id": str(lead_id), "stage": stage}

@@ -21,6 +21,7 @@ type Plan = {
     verdict: string;
     reasons: string[];
     has_image: boolean;
+    has_video: boolean;
     content: { primary_text: string; headline: string; description: string };
   }[];
 };
@@ -146,6 +147,7 @@ export default function Ads() {
                     alt={ad.content.headline}
                   />
                 )}
+                {ad.has_video && <em>Video ad (your reel). </em>}
                 <strong>{ad.content.headline}</strong> {ad.content.primary_text}{" "}
                 <em>{ad.content.description}</em>{" "}
                 {ad.verdict === "pass" ? "" : `Not used: ${ad.reasons.join(", ")}`}

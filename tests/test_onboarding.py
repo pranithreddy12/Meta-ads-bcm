@@ -96,7 +96,9 @@ async def connect(client: AsyncClient, base: str, user: str, page: str) -> Any:
 
 
 async def test_a_new_client_goes_live_without_code_changes(
-    client: AsyncClient, fake: Fake, sessions: dict[str, Sessions],
+    client: AsyncClient,
+    fake: Fake,
+    sessions: dict[str, Sessions],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = f"new-{uuid4().hex}"
@@ -107,9 +109,7 @@ async def test_a_new_client_goes_live_without_code_changes(
         await ok(await client.put(f"{base}/{path}", json=body, headers=auth(user)), 204)
 
     async def post(path: str, body: Any = None, status: int = 200) -> Any:
-        return await ok(
-            await client.post(f"{base}/{path}", json=body, headers=auth(user)), status
-        )
+        return await ok(await client.post(f"{base}/{path}", json=body, headers=auth(user)), status)
 
     async def steps() -> dict[str, bool]:
         state = await ok(await client.get(f"{base}/onboarding", headers=auth(user)))
@@ -148,8 +148,13 @@ async def test_a_new_client_goes_live_without_code_changes(
     )
     now = datetime.now(UTC)
     terms = {
-        **fit["mandate"], "max_step_pct": 20, "cooldown_hours": 72, "offers": ["product demo"],
-        "locations": ["AU"], "mode": "supervised", "watchdog_may_pause": True,
+        **fit["mandate"],
+        "max_step_pct": 20,
+        "cooldown_hours": 72,
+        "offers": ["product demo"],
+        "locations": ["AU"],
+        "mode": "supervised",
+        "watchdog_may_pause": True,
         "starts_at": (now - timedelta(days=1)).isoformat(),
         "ends_at": (now + timedelta(days=300)).isoformat(),
     }
@@ -161,7 +166,8 @@ async def test_a_new_client_goes_live_without_code_changes(
 
     fake.leads.add(
         RawLead(
-            str(uuid4().int)[:16], "form1",
+            str(uuid4().int)[:16],
+            "form1",
             {"full_name": "Test", "work_email": "t@x.example", "timeline": "just_looking"},
             frozenset({"email_consent"}),
         )
@@ -180,9 +186,12 @@ async def test_a_new_client_goes_live_without_code_changes(
     claim = await post("claims", {"text": "Rosters are kept in one place", "proof": "demo"}, 201)
     await post(f"claims/{claim['id']}/approve", status=204)
     words = {
-        "angle": "pain", "primary_text": "Keep rosters in one place.",
-        "headline": "Book a demo", "description": "See it work",
-        "image_headline": "One place for rosters", "image_subline": "Book a product demo",
+        "angle": "pain",
+        "primary_text": "Keep rosters in one place.",
+        "headline": "Book a demo",
+        "description": "See it work",
+        "image_headline": "One place for rosters",
+        "image_subline": "Book a product demo",
         "claim_ids": [claim["id"]],
     }
     monkeypatch.setattr(
@@ -213,9 +222,7 @@ async def test_a_new_client_goes_live_without_code_changes(
     held = await launched()
     assert (held["status"], held["error"]) == ("blocked", "account:warming_up")
     async with sessions["admin"]() as session, session.begin():
-        await session.execute(
-            text("UPDATE connections SET created_at = now() - interval '4 days'")
-        )
+        await session.execute(text("UPDATE connections SET created_at = now() - interval '4 days'"))
     await post(f"meta-ads/launches/{held['id']}/retry", status=204)
     live = await launched()
     assert live["status"] == "live", live
@@ -236,6 +243,7 @@ async def test_a_page_the_login_does_not_list_cannot_be_claimed(
 ) -> None:
     tenant = await make_tenant(client, "claimer", "A")
     base = f"/tenants/{tenant}"
+
     async def named(path: str, user: str) -> None:
         body = {"legal_name": "Care Co Pty Ltd"}
         await ok(await client.put(f"{path}/legal-name", json=body, headers=auth(user)), 204)
@@ -288,6 +296,24 @@ async def test_budget_fit(
     assert body["mandate"]["monthly_cap"] == monthly
 
 
+async def test_a_business_without_a_target_can_still_set_up(
+    client: AsyncClient, fake: Fake
+) -> None:
+    base = f"/tenants/{await make_tenant(client, 'budget', 'B')}"
+    owner = auth("budget")
+    sent = {"monthly_budget_minor": 3_000_000}
+    body = await ok(await client.post(f"{base}/onboarding/budget", json=sent, headers=owner))
+    assert body["result"] == "measure" and body["mandate"]["monthly_cap"] == 3_000_000
+    assert body["daily_budget_to_leave_learning_minor"] is None
+
+    assert (await client.post(f"{base}/products/meta_ads", headers=owner)).is_success
+    goal = {"target_cpl_minor": None, "offer": "demo", "locations": ["IN"]}
+    saved = await client.put(f"{base}/meta-ads/settings", json=goal, headers=owner)
+    assert saved.is_success, saved.text
+    state = await ok(await client.get(f"{base}/onboarding", headers=owner))
+    assert {s["key"]: s["done"] for s in state["steps"]}["goal"]
+
+
 async def test_the_login_calls_are_the_documented_ones() -> None:
     seen: list[httpx.Request] = []
 
@@ -304,8 +330,11 @@ async def test_the_login_calls_are_the_documented_ones() -> None:
     url = urlsplit(login.url("https://w.example/onboarding", "st"))
     assert url.netloc == "www.facebook.com" and url.path.endswith("/dialog/oauth")
     assert parse_qs(url.query) == {
-        "client_id": ["app1"], "config_id": ["cfg"], "state": ["st"],
-        "redirect_uri": ["https://w.example/onboarding"], "response_type": ["code"],
+        "client_id": ["app1"],
+        "config_id": ["cfg"],
+        "state": ["st"],
+        "redirect_uri": ["https://w.example/onboarding"],
+        "response_type": ["code"],
         "override_default_response_type": ["true"],
     }
     token = await login.exchange("code1", "https://w.example/onboarding")
@@ -340,7 +369,9 @@ async def test_a_plan_bills_setup_once_and_each_month(
     assert body["plan"] == "growth"
     mine = sorted((i["item"], i["amount_minor"], i["status"]) for i in body["invoices"])
     assert mine == [
-        ("month 1", 50_000, "due"), ("month 2", 50_000, "due"), ("month 3", 50_000, "due"),
+        ("month 1", 50_000, "due"),
+        ("month 2", 50_000, "due"),
+        ("month 3", 50_000, "due"),
         ("setup", 100_000, "due"),
     ]
     async with sessions["app"]() as session, session.begin():
@@ -426,8 +457,11 @@ async def test_the_console_shows_clients_and_acts(
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT * FROM leads", "SELECT * FROM contacts", "SELECT * FROM messages",
-        "SELECT ciphertext FROM connections", "SELECT * FROM mandates",
+        "SELECT * FROM leads",
+        "SELECT * FROM contacts",
+        "SELECT * FROM messages",
+        "SELECT ciphertext FROM connections",
+        "SELECT * FROM mandates",
         "UPDATE tenants SET name = 'x'",
     ],
 )

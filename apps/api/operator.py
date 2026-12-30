@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from apps.api.deps import Deletion, erase, get_console, get_sessions, operator_user
 from apps.set_mode import set_mode
-from core import billing, killswitch
+from core import ai, billing, killswitch
 from core.db import Sessions, tenant_session
 from products.meta_ads import ingest
 
@@ -32,8 +32,11 @@ CLIENTS = text(
     "AND d.created_at > now() - interval '7 days') AS dead_letters, "
     "(SELECT count(*) FROM kill_switches k WHERE k.tenant_id = t.id AND k.active) AS stopped, "
     "(SELECT coalesce(sum(coalesce(actual, reserved)), 0) FROM llm_usage u "
-    "WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now()))::bigint "
+    "WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now(), 'UTC'))::bigint "
     "AS ai_micro_usd, "
+    "(SELECT coalesce(sum(searches), 0) FROM llm_usage u "
+    "WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now(), 'UTC'))::bigint "
+    "AS searches, "
     "(SELECT plan FROM subscriptions s WHERE s.tenant_id = t.id AND s.status = 'active') AS plan,"
     " (SELECT coalesce(sum(amount_minor), 0) FROM invoices i WHERE i.tenant_id = t.id "
     "AND i.status = 'paid')::bigint AS paid_minor, "
@@ -56,8 +59,14 @@ CLIENTS = text(
 @router.get("/clients")
 async def clients(console: Sessions = Depends(get_console)) -> list[dict[str, Any]]:
     # ponytail: one query over every client, no paging; page it past a few hundred.
+    config = ai.load_config()
+    caps = {
+        "ai_cap_micro_usd": round(config.monthly_budget_usd * 1_000_000),
+        "search_micro_usd": round(config.search_usd * 1_000_000),  # each, included in AI cost
+        "search_cap": config.monthly_searches,
+    }
     async with console() as session:
-        return [dict(r._mapping) for r in await session.execute(CLIENTS)]
+        return [{**r._mapping, **caps} for r in await session.execute(CLIENTS)]
 
 
 class Switch(BaseModel):
@@ -194,4 +203,3 @@ async def product_switch(
         )
     if not found:
         raise HTTPException(404, "not found")
-

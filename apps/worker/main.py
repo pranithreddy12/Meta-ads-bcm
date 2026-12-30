@@ -11,19 +11,22 @@ from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
 from core.scheduler import run_job
-from products.meta_ads import ingest, launch, sync
+from products.meta_ads import ingest, launch, posts, sync
 from simulator.account import SimulatedAccount
 from simulator.leads import SimulatedLeads
 from simulator.meta import SimulatedMeta
+from simulator.page import SimulatedPage
 
 redact.install()
 if os.environ.get("AI_MODE") == "live":
     ai.backend = ai.claude
+    ai.searcher = ai.claude_search
 if os.environ.get("META_LIVE_READ") != "1":
     ingest.simulated_source = SimulatedLeads()
     world = SimulatedAccount()
     sync.simulated_account = world
     launch.simulated_writer = SimulatedMeta(world)
+    posts.publisher = SimulatedPage()
 
 celery = Celery("platform", broker=os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
 celery.conf.beat_schedule = {

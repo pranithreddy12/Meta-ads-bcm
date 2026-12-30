@@ -10,8 +10,12 @@ depends_on = "core_0008"
 
 def upgrade() -> None:
     for table, grants, command in (
-        ("ad_accounts", "SELECT (tenant_id, status, consecutive_errors, last_synced_at), "
-         "UPDATE (consecutive_errors)", "ALL"),
+        (
+            "ad_accounts",
+            "SELECT (tenant_id, status, consecutive_errors, last_synced_at), "
+            "UPDATE (consecutive_errors)",
+            "ALL",
+        ),
         ("launches", "SELECT (tenant_id, status)", "SELECT"),
         ("changes", "SELECT (tenant_id, status)", "SELECT"),
     ):

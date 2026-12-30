@@ -31,8 +31,14 @@ PENDING = "meta_pending"  # a token from the login, before the client has picked
 STATE_SECONDS = 900
 # What ads, the lead form and follow-up cannot be made without.
 FACTS = (
-    "offer", "audience", "locations", "booking_link", "contact_email", "privacy_url",
-    "niche_pack", "brand_kit",
+    "offer",
+    "audience",
+    "locations",
+    "booking_link",
+    "contact_email",
+    "privacy_url",
+    "niche_pack",
+    "brand_kit",
 )
 
 # Set by the entry point for local runs and by tests. Live never comes from here.
@@ -101,9 +107,7 @@ async def connected(body: Code, m: Member = OWNER) -> dict[str, Any]:
     except (httpx.HTTPError, KeyError) as error:
         raise HTTPException(409, "Facebook did not complete the login; try again") from error
     # A fresh row, so its age is this login's.
-    await m.ctx.session.execute(
-        text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING}
-    )
+    await m.ctx.session.execute(text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING})
     await vault.store(m.ctx, vault.LocalKeys.from_env(), PENDING, token)
     return {"pages": pages}
 
@@ -141,24 +145,19 @@ async def finish(
         raise HTTPException(409, "your Facebook login cannot read that ad account") from error
     try:
         await route(console, m.ctx.tenant_id, body.page_id)
-        await route(
-            console, m.ctx.tenant_id, body.ad_account_id, "meta_ad_account", "ad account"
-        )
+        await route(console, m.ctx.tenant_id, body.ad_account_id, "meta_ad_account", "ad account")
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     ids = {
         "page_id": body.page_id,
         "ad_account_id": body.ad_account_id,
         "consent_key": "email_consent",
-        "consent_text": body.consent_text
-        or f"{legal} may contact me by email about my enquiry.",
+        "consent_text": body.consent_text or f"{legal} may contact me by email about my enquiry.",
         **({"dataset_id": body.dataset_id} if body.dataset_id else {}),
     }
     await release_others(console, m.ctx.tenant_id, [body.page_id, body.ad_account_id])
     await save(m.ctx, ids, token, m.user)
-    await m.ctx.session.execute(
-        text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING}
-    )
+    await m.ctx.session.execute(text("DELETE FROM connections WHERE provider = :p"), {"p": PENDING})
     subscribed = False
     if may_write_live(body.ad_account_id):
         try:
@@ -171,22 +170,28 @@ async def finish(
 
 class Goal(BaseModel):
     monthly_budget_minor: int = Field(gt=0, le=1_000_000_000)
-    target_cpl_minor: int = Field(gt=0, le=10_000_000)
+    # Left out by a business that does not know yet: the first weeks measure it.
+    target_cpl_minor: int | None = Field(default=None, gt=0, le=10_000_000)
 
 
 @router.post("/tenants/{tenant_id}/onboarding/budget")
 async def budget_fit(body: Goal, m: Member = MEMBER) -> dict[str, Any]:
-    """Fits, slow or refuse, and the smallest spending caps that go with the monthly budget."""
+    """Fits, slow or refuse, and the smallest spending caps that go with the monthly budget.
+    Without a target there is nothing to judge the budget by: measure."""
     path = Path(__file__).parents[2] / "config" / "onboarding.yaml"
     rules = yaml.safe_load(path.read_text("utf-8"))
     config = policy.load_config()
     daily = int(body.monthly_budget_minor / policy.monthly_factor(config))
-    needed = math.ceil(rules["learning_results_per_week"] * body.target_cpl_minor / 7)
+    target, needed = body.target_cpl_minor, None
     daily_cap, weekly_cap = policy.smallest_caps(daily, config)
-    if body.monthly_budget_minor / body.target_cpl_minor < rules["refuse_below_leads_per_month"]:
-        result = "refuse"
+    if target is None:
+        result = "measure"
     else:
-        result = "fits" if daily >= needed else "slow"
+        needed = math.ceil(rules["learning_results_per_week"] * target / 7)
+        if body.monthly_budget_minor / target < rules["refuse_below_leads_per_month"]:
+            result = "refuse"
+        else:
+            result = "fits" if daily >= needed else "slow"
     return {
         "result": result,
         "daily_budget_minor": daily,
@@ -215,7 +220,7 @@ async def onboarding(m: Member = MEMBER) -> dict[str, Any]:
     done = {
         "business": not missing and len(installs) >= 2,
         "meta": connected,
-        "goal": bool(ads and ads["settings"].get("target_cpl_minor")),
+        "goal": bool(ads and ads["settings"].get("offer")),
         "mandate": bool(signed),
         "start": bool(ads and ads["mode"] != "shadow"),
     }

@@ -23,7 +23,8 @@ async def reconcile(app: Sessions, tenant_id: UUID) -> None:
                 "o.status, o.effective_status, o.daily_budget FROM desired_objects d "
                 "JOIN launches l ON l.id = d.launch_id AND l.status = 'live' "
                 "LEFT JOIN ad_objects o ON o.meta_id = d.meta_id "
-                "WHERE d.kind IN ('campaign', 'ad_set', 'ad')"
+                "WHERE d.kind IN ('campaign', 'ad_set', 'ad') "
+                "AND d.meta_id IS NOT NULL"  # not made yet, so it cannot have gone
             )
         )
         for row in rows.all():

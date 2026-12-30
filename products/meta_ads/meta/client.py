@@ -63,9 +63,13 @@ class MetaClient(Protocol):
 
     async def upload_image(self, account_id: str, image: bytes) -> str: ...
 
-    async def create(
-        self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]
-    ) -> str:
+    async def upload_video(self, account_id: str, video: bytes) -> str: ...
+
+    async def video_picture(self, video_id: str) -> bytes | None:
+        """Meta's still of a processed video. None while it is still being processed."""
+        ...
+
+    async def create(self, account_id: str, kind: Kind, name: str, spec: Mapping[str, Any]) -> str:
         """Always creates PAUSED. Returns the new id."""
         ...
 

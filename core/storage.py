@@ -78,6 +78,22 @@ def tenant_key(tenant_id: UUID, *parts: str) -> str:
     return "/".join((str(tenant_id), *parts))
 
 
+def media_type(data: bytes) -> str | None:
+    """A photo or clip we accept, judged by its first bytes and not by its name."""
+    if image := image_type(data):
+        return image
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    if data[4:8] == b"ftyp":  # HEIC and AVIF stills use the same box
+        brand = data[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif"):
+            return None
+        return "video/quicktime" if brand == b"qt  " else "video/mp4"
+    return None
+
+
 def image_type(data: bytes) -> str | None:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
