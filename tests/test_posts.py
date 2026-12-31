@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 
 from apps.connect_meta import connect
-from core import vault
+from core import ai, vault
 from core.db import Sessions
 from products.meta_ads import posts
 from products.meta_ads.meta.page import LivePage
@@ -199,6 +199,28 @@ async def test_an_interrupted_writing_run_can_be_asked_for_again(shop: Shop) -> 
     shown = await shop.client.get(shop.url, headers=auth("owner"))
     assert shown.json()["writing"] == "failed"
     assert await ask() == 202
+
+
+async def test_picking_again_while_posts_are_written_gets_the_new_ones(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    option = {"audience": "a", "offer": "demo", "messages": [{"angle": "x", "idea": "y"}]}
+    await shop.sql(
+        "INSERT INTO strategies (tenant_id, month, status, chosen, chosen_at, posts_status, "
+        "content) VALUES (:t, '2026-12-01', 'ready', 0, now(), 'wanted', CAST(:c AS jsonb))",
+        t=shop.tenant,
+        c=json.dumps({"options": [option, option]}),
+    )
+
+    async def written(*args: Any) -> posts.Written:
+        await shop.sql("UPDATE strategies SET chosen = 1, posts_status = 'wanted'")
+        return posts.Written(posts=[posts.Post(body="for the old pick", claim_ids=[])])
+
+    monkeypatch.setattr(ai, "backend", object())
+    monkeypatch.setattr(posts.strategy, "ask_twice", written)
+    await posts.write(shop.sessions["app"], UUID(shop.tenant))
+    assert await shop.sql("SELECT posts_status FROM strategies") == "wanted"
+    assert await shop.sql("SELECT count(*) FROM posts") == 0
 
 
 async def test_a_live_video_post_uploads_the_file_then_publishes_it(

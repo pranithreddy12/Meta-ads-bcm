@@ -46,7 +46,13 @@ class Mismatch(Exception): ...
 
 
 class Processing(Exception):
-    """Meta is still working on a video. Not an error: look again shortly."""
+    """Meta is still working on a video. Not an error: look again shortly, unless `late`."""
+
+    def __init__(self, late: bool) -> None:
+        super().__init__(
+            "Meta never got the video ready" if late else "waiting for Meta to process the video"
+        )
+        self.late = late
 
 
 def action(row: Any, creatives: list[str]) -> ProposedAction:
@@ -482,7 +488,12 @@ class Run:
             await self.keep(obj, "video_id", video_id)
         picture = await self.client.video_picture(video_id)
         if picture is None:
-            raise Processing("waiting for Meta to process the video")
+            # A day from the first look that found it unready. retry() starts the day again.
+            since = obj["spec"].get("waiting_since")
+            if not since:
+                since = datetime.now(UTC).isoformat()
+                await self.keep(obj, "waiting_since", since)
+            raise Processing(datetime.fromisoformat(since) < datetime.now(UTC) - timedelta(days=1))
         return picture
 
     async def cap(self, obj: dict[str, Any]) -> None:
@@ -645,9 +656,8 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             await work.verify()
             await work.activate()
         except Processing as error:
-            if launch["created_at"] < datetime.now(UTC) - timedelta(days=1):
-                why = "Meta never got the video ready"
-                await _finish(app, tenant_id, launch["id"], "failed", why)
+            if error.late:
+                await _finish(app, tenant_id, launch["id"], "failed", str(error))
                 return
             async with tenant_session(app, tenant_id) as session:
                 await session.execute(
@@ -712,6 +722,10 @@ async def retry(ctx: TenantContext, launch_id: UUID, user: str) -> bool:
     )
     if account is None:
         return False
+    await ctx.session.execute(
+        text("UPDATE desired_objects SET spec = spec - 'waiting_since' WHERE launch_id = :id"),
+        {"id": launch_id},
+    )
     await ctx.session.execute(
         text("UPDATE ad_accounts SET consecutive_errors = 0 WHERE external_id = :a"),
         {"a": account},

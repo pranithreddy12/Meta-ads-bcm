@@ -577,6 +577,18 @@ async def test_a_reel_launches_as_a_video_ad_once_meta_has_processed_it(world: W
     await world.run()
     assert await world.status(launch_id) == ("requested", "waiting for Meta to process the video")
     assert not world.delivering()
+    # A day without it gives up. A retry gets a day of its own.
+    await world.sql(
+        "UPDATE desired_objects SET spec = spec || "
+        "jsonb_build_object('waiting_since', (now() - interval '2 days')::text) "
+        "WHERE spec ? 'waiting_since'"
+    )
+    await world.run()
+    assert await world.status(launch_id) == ("failed", "Meta never got the video ready")
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        assert await launch.retry(TenantContext(world.tenant, session), launch_id, "alice")
+    await world.run()
+    assert await world.status(launch_id) == ("requested", "waiting for Meta to process the video")
     world.meta.video_picture = picture  # type: ignore[method-assign]
     await world.run()
     assert (await world.status(launch_id))[0] == "live"

@@ -178,6 +178,12 @@ async def _draft(app: Sessions, tenant_id: UUID, strategy_id: UUID) -> None:
         app, tenant_id, "posts.write", SYSTEM, told, Written, problems
     )
     async with tenant_session(app, tenant_id) as session:
+        status = await session.scalar(
+            text("SELECT posts_status FROM strategies WHERE id = :id FOR UPDATE"),
+            {"id": strategy_id},
+        )
+        if status != "working":  # another option was picked meanwhile: these are not wanted
+            return
         # A newer set replaces what had not gone out yet. The owner's own posts stay.
         await session.execute(
             text(
@@ -224,7 +230,10 @@ async def write(app: Sessions, tenant_id: UUID) -> None:
         status, error_shown = "failed", research._shown(error)
     async with tenant_session(app, tenant_id) as session:
         await session.execute(
-            text("UPDATE strategies SET posts_status = :s, posts_error = :e WHERE id = :id"),
+            text(  # not if it was asked for again while these were being written
+                "UPDATE strategies SET posts_status = :s, posts_error = :e "
+                "WHERE id = :id AND posts_status = 'working'"
+            ),
             {"s": status, "e": error_shown, "id": claimed},
         )
 

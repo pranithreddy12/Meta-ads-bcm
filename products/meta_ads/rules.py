@@ -49,6 +49,7 @@ class Ad:
     spend: int
     leads: int
     qualified: int = 0
+    undecided: int = 0  # new leads nobody has marked as good or lost yet
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,10 @@ def propose(c: Campaign, target_cpl: int | None, th: Thresholds) -> list[Proposa
         if ad.spend < th.weak_ad_spend_t * target_cpl or remaining - 1 < 2:
             continue
         if typical and ad.leads >= th.quality_min_leads:
-            if cost(ad) <= th.weak_ad_cpl_t * typical:
+            # Judged as if every undecided lead will turn out good: an ad is not paused only
+            # because nobody has got to its leads.
+            best = ad.qualified + ad.undecided
+            if best and ad.spend / best <= th.weak_ad_cpl_t * typical:
                 continue
             why = f"{ad.qualified} of {ad.leads} leads qualified, far fewer than other ads get."
         else:

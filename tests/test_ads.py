@@ -389,6 +389,17 @@ def test_ads_are_judged_by_qualified_leads_once_there_are_enough() -> None:
     assert found(replace(young, ads=few)) == []  # too few to rank by: cost per lead decides
 
 
+def test_an_ad_is_not_paused_for_leads_nobody_has_looked_at_yet() -> None:
+    ads = [
+        rules.Ad("new", True, 5 * T, 10, 0, undecided=10),
+        rules.Ad("best", True, 5 * T, 8, 6),
+        rules.Ad("fine", True, 5 * T, 8, 6),
+    ]
+    assert found(campaign(age_days=1, ads=ads)) == []
+    decided = [replace(ads[0], undecided=0), *ads[1:]]
+    assert [p.target for p in rules.propose(campaign(age_days=1, ads=decided), T, TH)] == ["new"]
+
+
 def test_the_worst_ad_goes_first_when_only_one_may() -> None:
     ads = [
         rules.Ad("poor", True, 5 * T, 8, 2),

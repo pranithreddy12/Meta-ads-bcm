@@ -862,6 +862,15 @@ async def _put_live(app: Sessions, tenant_id: UUID, now: datetime) -> None:
                 raise launch.Blocked("the ad account is no longer connected")
             await _make(app, tenant_id, row, conn)
             status = "replacing" if row["replaces"] else "live"
+        except launch.Processing as error:
+            if not error.late:
+                async with tenant_session(app, tenant_id) as session:
+                    await session.execute(
+                        text("UPDATE ad_additions SET not_before = :next WHERE id = :id"),
+                        {"id": row["id"], "next": now + timedelta(minutes=1)},
+                    )
+                return
+            status, why = "failed", str(error)
         except (launch.Blocked, ingest.NotAllowed) as error:
             why = str(error)
         except launch.Mismatch as error:

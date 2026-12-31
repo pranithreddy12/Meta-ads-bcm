@@ -14,7 +14,7 @@ from httpx import AsyncClient
 from core import ai, killswitch, policy
 from core.contract import TenantContext
 from core.db import tenant_session
-from products.meta_ads import act, advise, changes, generate, launch, reconcile, sync
+from products.meta_ads import act, advise, changes, generate, launch, optimiser, reconcile, sync
 from products.meta_ads.meta.account import AdObject, Insight
 from products.meta_ads.meta.client import Kind, Status
 from products.meta_ads.meta.write import LiveMeta
@@ -630,6 +630,47 @@ async def ready(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     await act.run(w.sessions["app"], w.tenant)
     async with tenant_session(w.sessions["app"], w.tenant) as session:
         await act.publish(TenantContext(w.tenant, session), new, "alice")
+
+
+@pytest.mark.parametrize("ends", ["live", "failed"])
+async def test_a_new_video_ad_waits_for_meta_to_process_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    await grown(world)
+    await ready(world, monkeypatch)
+    world.files.files["reel.mp4"] = b"video"
+    await world.sql(
+        "INSERT INTO reels (tenant_id, clip_id, form, photo_ids, status, video_key) "
+        "VALUES (:t, gen_random_uuid(), '{}', '[]', 'approved', 'reel.mp4')"
+    )
+    await world.sql("UPDATE creatives SET video_key = 'reel.mp4', image_key = NULL")
+    picture = world.meta.video_picture
+
+    async def not_yet(video_id: str) -> bytes | None:
+        return None
+
+    world.meta.video_picture = not_yet  # type: ignore[method-assign]
+    await go(world, 2)
+    assert await added(world) == ("approved", "")
+    if ends == "live":
+        world.meta.video_picture = picture  # type: ignore[method-assign]
+    else:
+        await world.sql(
+            "UPDATE desired_objects SET spec = spec || "
+            "jsonb_build_object('waiting_since', (now() - interval '2 days')::text) "
+            "WHERE spec ? 'waiting_since'"
+        )
+    await go(world)
+    status, why = await added(world)
+    assert status == ends and why == ("" if ends == "live" else "Meta never got the video ready")
+
+
+async def test_leads_too_new_to_judge_are_counted_apart(world: World) -> None:
+    await grown(world)
+    async with tenant_session(world.sessions["app"], world.tenant) as session:
+        [c] = await optimiser.campaigns(TenantContext(world.tenant, session), today(), "UTC")
+    # 40 leads each, 12 hours apart, none marked: only the last few days' are still open.
+    assert all(0 < a.undecided < a.leads for a in c.ads)
 
 
 @pytest.mark.parametrize("how", ["kill_switch", "new limits", "off", "tampered", "claim"])

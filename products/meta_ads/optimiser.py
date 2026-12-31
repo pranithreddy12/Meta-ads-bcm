@@ -12,14 +12,17 @@ from sqlalchemy import text
 from core import audit, policy
 from core.contract import ActionKind, Allowed, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
-from products.meta_ads import rules
+from products.meta_ads import funnel, rules
 from products.meta_ads.settings import Settings
 
 QUALIFIED = "('qualified', 'booked', 'won')"
 LEADS = text(
     "SELECT ad_external_id AS ad, (created_at AT TIME ZONE :z)::date AS day, count(*) AS leads, "
     "count(*) FILTER (WHERE EXISTS (SELECT FROM lead_stages s WHERE s.lead_id = l.id "
-    f"AND s.stage IN {QUALIFIED})) AS qualified FROM leads l "
+    f"AND s.stage IN {QUALIFIED})) AS qualified, "
+    "count(*) FILTER (WHERE (created_at AT TIME ZONE :z)::date > :settled "
+    "AND NOT EXISTS (SELECT FROM lead_stages s WHERE s.lead_id = l.id "
+    f"AND (s.stage IN {QUALIFIED} OR s.stage = 'lost'))) AS undecided FROM leads l "
     "WHERE ad_external_id IS NOT NULL GROUP BY 1, 2"
 )
 
@@ -124,7 +127,8 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
             )
         )
     ).all()
-    leads = (await ctx.session.execute(LEADS, {"z": zone})).all()
+    settled = today - timedelta(days=funnel.load_limits().steps["qualified"].settle)
+    leads = (await ctx.session.execute(LEADS, {"z": zone, "settled": settled})).all()
 
     week, previous = today - timedelta(days=6), today - timedelta(days=13)
     found = []
@@ -166,6 +170,7 @@ async def campaigns(ctx: TenantContext, today: date, zone: str) -> list[rules.Ca
                         sum(r.spend for r in rows if r.ad_id == a.meta_id),
                         sum(x.leads for x in mine if x.ad == a.meta_id),
                         sum(x.qualified for x in mine if x.ad == a.meta_id),
+                        sum(x.undecided for x in mine if x.ad == a.meta_id),
                     )
                     for a in ads
                 ],
