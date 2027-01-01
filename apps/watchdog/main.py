@@ -200,6 +200,7 @@ async def run_once(
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     redact.install()
+    alerts.check_mail()
     sessions = make_sessions(os.environ["DATABASE_URL_WATCHDOG"])
     every = int(os.environ.get("WATCHDOG_EVERY_SECONDS", "900"))
     simulated = None if os.environ.get("META_LIVE_READ") == "1" else SimulatedAccount()

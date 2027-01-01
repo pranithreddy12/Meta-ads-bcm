@@ -84,6 +84,56 @@ async def test_mail_that_did_not_go_is_tried_again(client: Client) -> None:
     assert await client.tell() == ["Your ads were paused"]
 
 
+async def test_a_pretend_send_is_not_recorded_as_told(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await client.happened("pause", "pause.confirmed", {"paused": ["1"]})
+    monkeypatch.setattr(notify, "mailer", email.ConsoleMailer())
+    await notify.tell(client.sessions["app"], client.tenant)
+    monkeypatch.setattr(notify, "mailer", client.out)
+    assert await client.tell() == ["Your ads were paused"]
+
+
+async def test_a_notice_still_unsent_after_a_day_goes_to_the_operator_once(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alerted: list[str] = []
+    working = False
+
+    async def operator(subject: str, body: str) -> bool:
+        alerted.append(body)
+        return working
+
+    monkeypatch.setattr("core.alerts.operator", operator)
+    await client.sql(
+        "INSERT INTO audit_log (tenant_id, actor, action, target, after, created_at) VALUES "
+        "(:t, 'pause', 'pause.failed', 'act_1', '{}', now() - interval '25 hours')"
+    )
+    assert await client.tell() == []  # too old to send as news
+    working = True
+    assert await client.tell() == []
+    assert await client.tell() == []
+    assert len(alerted) == 2  # tried until the alert went, then never again
+    assert "Your ads may still be running" in alerted[-1]
+
+
+def test_a_real_ad_account_needs_working_email_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM", "OPERATOR_EMAIL")
+    for name in (*names, "EMAIL_MODE", "META_LIVE_READ"):
+        monkeypatch.delenv(name, raising=False)
+    email.require_real_mail()  # the pretend account needs none
+    monkeypatch.setenv("META_LIVE_READ", "1")
+    for name in names:
+        monkeypatch.setenv(name, "x")
+    with pytest.raises(RuntimeError, match="EMAIL_MODE=smtp"):
+        email.require_real_mail()
+    monkeypatch.setenv("EMAIL_MODE", "smtp")
+    email.require_real_mail()
+    monkeypatch.delenv("OPERATOR_EMAIL")
+    with pytest.raises(RuntimeError, match="OPERATOR_EMAIL"):
+        email.require_real_mail()
+
+
 async def test_a_restricted_account_is_told_once_a_day(client: Client) -> None:
     await launch.freeze(client.sessions["app"], client.tenant, "act_1")
     await launch.freeze(client.sessions["app"], client.tenant, "act_1")

@@ -61,6 +61,7 @@ from simulator.meta import SimulatedMeta
 from simulator.page import SimulatedPage
 
 redact.install()
+email.require_real_mail()
 if os.environ.get("META_SIMULATOR") == "1":  # local runs: the button pauses the fake account
     pause.simulated = SimulatedAccount()
     onboarding.simulated_login = SimulatedLogin()

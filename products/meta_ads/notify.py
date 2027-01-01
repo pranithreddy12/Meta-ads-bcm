@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from core import audit, email
+from core import alerts, audit, email
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import dashboard
@@ -44,7 +44,7 @@ def notice(action: str, after: dict[str, Any]) -> tuple[str, str]:
 
 
 async def send(app: Sessions, tenant_id: UUID, subject: str, body: str) -> bool:
-    """To the contact address the client confirmed. False if there is none."""
+    """To the contact address the client confirmed. True only if a mail server took it."""
     async with tenant_session(app, tenant_id) as session:
         to = await session.scalar(
             text(
@@ -55,32 +55,38 @@ async def send(app: Sessions, tenant_id: UUID, subject: str, body: str) -> bool:
     if not to:
         return False
     reply_to = os.environ.get("OPERATOR_EMAIL") or os.environ.get("EMAIL_FROM") or to
-    await (mailer or email.mailer_from_env()).send(
-        email.Email(to, "Autopilot", reply_to, subject, body, "")
-    )
-    return True
+    sender = mailer or email.mailer_from_env()
+    await sender.send(email.Email(to, "Autopilot", reply_to, subject, body, ""))
+    return sender.status == "sent"
 
 
 async def tell(app: Sessions, tenant_id: UUID) -> None:
-    """Each notice of the last day, once. A failed send is tried again on the next run."""
+    """Each notice once. A send that fails is tried again on each run for a day; after that the
+    operator is told instead, so a warning is never dropped without anyone knowing."""
     async with tenant_session(app, tenant_id) as session:
         rows = (
             await session.execute(
                 text(
-                    "SELECT a.id::text AS id, a.action, a.after FROM audit_log a "
-                    f"WHERE a.action IN ({NOTICES}) AND a.created_at > now() - interval '1 day' "
-                    "AND NOT EXISTS (SELECT FROM audit_log t WHERE t.action = 'client.told' "
-                    "AND t.target = a.id::text) ORDER BY a.created_at"
+                    "SELECT a.id::text AS id, a.action, a.after, "
+                    "a.created_at <= now() - interval '1 day' AS late FROM audit_log a "
+                    f"WHERE a.action IN ({NOTICES}) AND a.created_at > now() - interval '7 days' "
+                    "AND NOT EXISTS (SELECT FROM audit_log t WHERE t.target = a.id::text "
+                    "AND t.action IN ('client.told', 'client.untold')) ORDER BY a.created_at"
                 )
             )
         ).all()
     for row in rows:
         after = json.loads(row.after) if isinstance(row.after, str) else row.after or {}
         subject, body = notice(row.action, after)
-        if not await send(app, tenant_id, subject, body):
-            return  # no address yet
+        if row.late:
+            why = f"Tenant {tenant_id} has not had this email for a day: {subject}. Tell them."
+            if not await alerts.operator("A client was not told", why):
+                return
+        elif not await send(app, tenant_id, subject, body):
+            return  # no address, or no mail server took it: next run
         async with tenant_session(app, tenant_id) as session:
-            await audit.record(session, tenant_id, "launcher", "client.told", row.id)
+            done = "client.untold" if row.late else "client.told"
+            await audit.record(session, tenant_id, "launcher", done, row.id)
 
 
 async def report(app: Sessions, tenant_id: UUID) -> None:

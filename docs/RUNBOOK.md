@@ -99,7 +99,9 @@ After three errors the account's write queue stops. Fix the cause, then run
 
 ## Alerts to the operator
 
-Set `OPERATOR_EMAIL` and the SMTP settings on the API, worker and watchdog. Check delivery
+Set `OPERATOR_EMAIL` and the SMTP settings on the API, worker and watchdog. With
+`META_LIVE_READ=1` the API and worker will not start without them; the watchdog starts and logs
+an error. A client notice not sent within a day comes to you instead. Check delivery
 with `python -m core.alerts`; it exits non-zero if nothing was sent. An alert is also logged
 as `ALERT` when it cannot be emailed.
 

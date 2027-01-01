@@ -10,6 +10,15 @@ from core import email
 log = logging.getLogger(__name__)
 
 
+def check_mail() -> None:
+    """For the watchdog, which starts either way: ads nobody is watching are worse than
+    warnings nobody gets."""
+    try:
+        email.require_real_mail()
+    except RuntimeError as error:
+        log.error("%s", error)
+
+
 async def operator(subject: str, body: str) -> bool:
     """True only if a mail server took it."""
     log.error("ALERT %s: %s", subject, body)

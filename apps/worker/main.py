@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from celery import Celery
 
-from core import ai, billing, redact
+from core import ai, billing, email, redact
 from core.db import Sessions, make_sessions
 from core.events import dispatch_pending
 from core.registry import discover
@@ -18,6 +18,7 @@ from simulator.meta import SimulatedMeta
 from simulator.page import SimulatedPage
 
 redact.install()
+email.require_real_mail()
 if os.environ.get("AI_MODE") == "live":
     ai.backend = ai.claude
     ai.searcher = ai.claude_search

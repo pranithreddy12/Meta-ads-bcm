@@ -73,6 +73,19 @@ def mailer_from_env() -> Mailer:
     return SmtpMailer() if os.environ.get("EMAIL_MODE") == "smtp" else ConsoleMailer()
 
 
+def require_real_mail() -> None:
+    """Refuse to start on a real ad account without email: its warnings would go nowhere.
+    Only that the settings are there; `python -m core.alerts` shows that mail arrives."""
+    if os.environ.get("META_LIVE_READ") != "1":
+        return
+    needed = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM", "OPERATOR_EMAIL")
+    missing = [name for name in needed if not os.environ.get(name)]
+    if os.environ.get("EMAIL_MODE") != "smtp":
+        missing.insert(0, "EMAIL_MODE=smtp")
+    if missing:
+        raise RuntimeError(f"META_LIVE_READ=1 needs email to work. Set: {', '.join(missing)}")
+
+
 def unsubscribe_signature(tenant_id: UUID, contact_id: UUID) -> str:
     secret = os.environ["UNSUBSCRIBE_SECRET"].encode()
     return hmac.new(secret, f"{tenant_id}|{contact_id}".encode(), hashlib.sha256).hexdigest()
