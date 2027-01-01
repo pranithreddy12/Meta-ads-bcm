@@ -5,6 +5,8 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useApi } from "../../../useApi";
 
+const WAYS: Record<string, string> = { email: "Email", phone: "Calls", whatsapp: "WhatsApp" };
+
 type Lead = {
   id: string;
   created_at: string;
@@ -12,6 +14,7 @@ type Lead = {
   name: string | null;
   email: string | null;
   phone: string | null;
+  agreed_to: string[];
 };
 const STAGES = ["contacted", "qualified", "booked", "won", "lost"];
 const REASONS: [string, string][] = [
@@ -44,6 +47,11 @@ export default function Leads() {
     if (isSignedIn) void load();
   }, [isSignedIn, load]);
 
+  // The new-lead email links to one lead, whose row is not there until the list has loaded.
+  useEffect(() => {
+    if (leads.length) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, [leads]);
+
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
 
@@ -64,15 +72,21 @@ export default function Leads() {
       <div className="scroll">
         <table>
           <thead>
-            <tr><th>Received</th><th>Name</th><th>Email</th><th>Phone</th><th>Score</th><th>Stage</th></tr>
+            <tr><th>Received</th><th>Name</th><th>Email</th><th>Phone</th><th>Agreed to</th><th>Score</th><th>Stage</th></tr>
           </thead>
           <tbody>
             {leads.map((l) => (
-              <tr key={l.id}>
+              <tr key={l.id} id={l.id}>
                 <td>{new Date(l.created_at).toLocaleString()}</td>
                 <td>{l.name}</td>
                 <td>{l.email}</td>
                 <td>{l.phone}</td>
+                <td>
+                  {l.agreed_to.map((c) => WAYS[c] ?? c).join(", ") || "Nothing"}
+                  {l.phone && !l.agreed_to.includes("phone") && (
+                    <strong> Did not agree to calls</strong>
+                  )}
+                </td>
                 <td>{l.score ?? "to review"}</td>
                 <td>
                   <select

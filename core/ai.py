@@ -17,7 +17,7 @@ from uuid import UUID
 import anthropic
 import yaml
 from anthropic.types.beta import BetaWebSearchTool20260318Param
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
 
 from core.db import Sessions, tenant_session
@@ -29,8 +29,15 @@ class AIError(RuntimeError):
     pass
 
 
+SPENT = "this month's AI budget is used up"
+
+
 class OverBudget(AIError):
     pass
+
+
+class Malformed(AIError):
+    """The reply broke the schema. The same request can succeed the next time."""
 
 
 class Config(BaseModel):
@@ -103,6 +110,8 @@ async def claude(
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
+    if response.stop_reason == "schema_enforcement_failed":
+        raise Malformed("the model's reply did not have the expected shape")
     if response.stop_reason != "end_turn" or response.parsed_output is None:
         raise AIError(f"no usable reply: {response.stop_reason}")
     return Reply(
@@ -199,17 +208,26 @@ async def ask[T: BaseModel](
     if use is None:
         raise AIError("AI is off: set AI_MODE=live")
     more = (list(images),) if images else ()
-    reply = await _paid(
-        app,
-        tenant_id,
-        purpose,
-        system,
-        data,
-        0,
-        lambda c, user, _: use(c, system, user, schema, *more),
-        len(images) * IMAGE_TOKENS,
-    )
-    return schema.model_validate(reply.data.model_dump())
+
+    async def once() -> T:
+        reply = await _paid(
+            app,
+            tenant_id,
+            purpose,
+            system,
+            data,
+            0,
+            lambda c, user, _: use(c, system, user, schema, *more),
+            len(images) * IMAGE_TOKENS,
+        )
+        return schema.model_validate(reply.data.model_dump())
+
+    try:
+        return await once()
+    except (Malformed, ValidationError) as error:
+        log.warning("%s for tenant %s: malformed reply, asking again: %s", purpose, tenant_id,
+                    type(error).__name__)
+        return await once()
 
 
 async def search[T: BaseModel](
@@ -276,7 +294,7 @@ async def _paid(
             config, config.model, prompt * (allowed + 1) + results, config.max_tokens, allowed
         )
         if used + worst > config.monthly_budget_usd * 1_000_000:
-            raise OverBudget("this month's AI budget is used up")
+            raise OverBudget(SPENT)
         row = await session.scalar(
             text(
                 "INSERT INTO llm_usage (tenant_id, purpose, model, reserved, searches) "

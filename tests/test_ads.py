@@ -52,7 +52,7 @@ class World:
             ctx = TenantContext(self.tenant, session)
             added = await crm.add_lead(
                 ctx,
-                crm.NewLead("meta", lead_id, None, f"{lead_id}@x.test", None, {}, None, ad),
+                crm.NewLead("meta", lead_id, None, f"{lead_id}@x.test", None, {}, (), ad),
             )
             assert added
             if stage != "new":

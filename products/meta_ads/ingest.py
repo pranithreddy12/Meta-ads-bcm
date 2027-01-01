@@ -50,10 +50,28 @@ def source_for(conn: Connection) -> LeadSource:
     return simulated_source
 
 
-def to_new_lead(raw: RawLead, ids: dict[str, str]) -> crm.NewLead:
+async def _asked(ctx: TenantContext, form_id: str) -> dict[str, Any] | None:
+    """The box for calls and WhatsApp on the form this lead filled in, as we made it. The wording
+    may have been changed since, so it is read from that form and not from the settings."""
+    found: dict[str, Any] | None = await ctx.session.scalar(
+        text(
+            "SELECT spec->'also_consent' FROM desired_objects "
+            "WHERE kind = 'lead_form' AND meta_id = :f AND spec ? 'also_consent' LIMIT 1"
+        ),
+        {"f": form_id},
+    )
+    return found
+
+
+def to_new_lead(
+    raw: RawLead, ids: dict[str, str], also: dict[str, Any] | None = None
+) -> crm.NewLead:
     answers = dict(raw.answers)
-    ticked = ids.get("consent_key") in raw.checked
-    consent = crm.Consent("email", ids.get("consent_text", "")) if ticked else None
+    consents = []
+    if ids.get("consent_key") in raw.checked and ids.get("consent_text"):
+        consents.append(crm.Consent("email", ids["consent_text"]))
+    if also and also["key"] in raw.checked:
+        consents += [crm.Consent(channel, also["text"]) for channel in also["channels"]]
     return crm.NewLead(
         source="meta",
         external_id=raw.id,
@@ -61,7 +79,7 @@ def to_new_lead(raw: RawLead, ids: dict[str, str]) -> crm.NewLead:
         email=answers.pop("work_email", None) or answers.pop("email", None),
         phone=answers.pop("phone_number", None),
         answers=answers,
-        consent=consent if consent and consent.text_shown else None,
+        consents=tuple(consents),
         ad_id=raw.ad_id,
     )
 
@@ -87,7 +105,8 @@ async def ingest(app: Sessions, tenant_id: UUID, lead_id: str) -> str:
     raw = await source_for(conn).get_lead(conn.token, lead_id)
     async with tenant_session(app, tenant_id) as session:
         ctx = TenantContext(tenant_id, session)
-        added = await crm.add_lead(ctx, to_new_lead(raw, conn.ids))
+        also = await _asked(ctx, raw.form_id)
+        added = await crm.add_lead(ctx, to_new_lead(raw, conn.ids, also))
     return "added" if added else "duplicate"
 
 
@@ -136,12 +155,22 @@ async def process_webhooks(app: Sessions) -> int:
 
 async def backfill(app: Sessions, tenant_id: UUID) -> None:
     """Catches leads whose webhook never arrived."""
-    # ponytail: fixed 24 hour window. A longer outage needs a manual run with an older `since`.
-    since = datetime.now(UTC) - timedelta(hours=24)
+    now = datetime.now(UTC)
     async with tenant_session(app, tenant_id) as session:
         conn = await connection(TenantContext(tenant_id, session))
+        connected = await session.scalar(
+            text(
+                # Connecting again starts a new date, so leads we already had count too.
+                "SELECT least(created_at, (SELECT min(created_at) FROM leads "
+                "WHERE source = 'meta')) FROM connections WHERE provider = :p AND status = 'active'"
+            ),
+            {"p": PROVIDER},
+        )
     if conn is None:
         return
+    # ponytail: a fixed week, so an outage that long loses nothing. Leads from before we
+    # were first connected are the client's own business: they get no email from us.
+    since = min(now - timedelta(hours=24), max(now - timedelta(days=7), connected))
     source = source_for(conn)
     for form_id in await source.list_forms(conn.token, conn.ids["page_id"]):
         for lead_id in await source.list_lead_ids(conn.token, form_id, since):

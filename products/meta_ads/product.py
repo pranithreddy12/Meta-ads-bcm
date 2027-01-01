@@ -48,6 +48,7 @@ class MetaAds:
             JobSpec("advise", timedelta(seconds=15), advise.run),
             JobSpec("wake_brain", timedelta(minutes=15), turns.wake),
             JobSpec("think", timedelta(seconds=15), turns.run),
+            JobSpec("brain_failing", timedelta(minutes=15), turns.warn),
             JobSpec("weekly_advice", timedelta(days=1), turns.unless_driven(advise.weekly)),
             JobSpec("write_posts", timedelta(seconds=15), posts.write),
             JobSpec("publish_posts", timedelta(minutes=1), posts.publish),
@@ -63,6 +64,8 @@ class MetaAds:
             JobSpec("crm_events", timedelta(hours=1), crm_feedback.run),
             JobSpec("pending_logins", timedelta(hours=1), ingest.forget_pending_logins),
             JobSpec("tell_client", timedelta(minutes=5), notify.tell),
+            JobSpec("tell_new_leads", timedelta(minutes=1), notify.new_leads),
+            JobSpec("stop_rule", timedelta(hours=1), notify.stop_rule),
             JobSpec("weekly_report", timedelta(days=1), notify.report),
             JobSpec("spend_caps", timedelta(hours=1), spend_caps.run),
         ]

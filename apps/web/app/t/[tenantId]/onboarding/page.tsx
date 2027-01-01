@@ -3,6 +3,7 @@
 import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { mapLink, type Area } from "../../../area";
 import { useApi } from "../../../useApi";
 
 type State = {
@@ -37,7 +38,6 @@ const FACTS: [string, string][] = [
   ["booking_link", "Booking link"],
   ["contact_email", "Contact email"],
   ["privacy_url", "Privacy policy link"],
-  ["niche_pack", "Industry pack"],
 ];
 const RESULTS = {
   fits: "This budget supports the goal.",
@@ -56,10 +56,16 @@ export default function Onboarding() {
   const [pages, setPages] = useState<Page[]>([]);
   const [fit, setFit] = useState<Fit | null>(null);
   const [offer, setOffer] = useState("");
+  const [facts, setFacts] = useState<Record<string, unknown>>({});
+  const [area, setArea] = useState<Area | null>(null);
   const [message, setMessage] = useState("");
   const [leadDelivery, setLeadDelivery] = useState("");
 
   const refresh = useCallback(async () => {
+    const known = await call<{ key: string; value: unknown }[]>(`${base}/brain/facts`);
+    setFacts(Object.fromEntries(known.map((f) => [f.key, f.value])));
+    const settings = await call<{ area: Area | null } | null>(`${base}/business-settings`);
+    setArea(settings?.area ?? null);
     setState(await call<State>(`${base}/onboarding`));
     setBill(await call<Bill>(`${base}/billing`));
   }, [base, call]);
@@ -123,6 +129,7 @@ export default function Onboarding() {
         accent: form.get("accent"),
       },
     });
+    if (!facts.niche_pack) window.location.assign(`/t/${tenantId}/settings`);
   });
 
   const finish = submit(async (form) => {
@@ -143,6 +150,7 @@ export default function Onboarding() {
     const cpl = typed ? Math.round(Number(typed) * 100) : null;
     const reply = await call<Fit>(`${base}/onboarding/budget`, "POST", {
       monthly_budget_minor: Math.round(Number(form.get("monthly")) * 100),
+      tax_included_pct: Number(form.get("tax") || 0),
       target_cpl_minor: cpl,
     });
     setFit(reply);
@@ -168,6 +176,7 @@ export default function Onboarding() {
         cooldown_hours: 72,
         offers: [offer],
         locations: String(form.get("locations")).toUpperCase().split(/[\s,]+/).filter(Boolean),
+        area,
         mode: "supervised",
         watchdog_may_pause: true,
         starts_at: now.toISOString(),
@@ -175,6 +184,11 @@ export default function Onboarding() {
       },
     });
   });
+
+  const fact = (key: string) => {
+    const value = facts[key];
+    return Array.isArray(value) ? value.join(", ") : String(value ?? "");
+  };
 
   return (
     <main>
@@ -191,12 +205,17 @@ export default function Onboarding() {
       {leadDelivery && <p role="status">{leadDelivery}</p>}
 
       {state?.next === "business" && (
-        <form onSubmit={business}>
+        <form key={Object.keys(facts).length} onSubmit={business}>
+          <p>
+            Two parts: this form, then{" "}
+            <a href={`/t/${tenantId}/settings`}>Business settings</a>, where you say who a good lead
+            is, where you sell and how you follow up.
+          </p>
           <label>Legal business name <input name="legal_name" required minLength={2} /></label>
           {FACTS.map(([key, label]) => (
             <label key={key}>
               {label}{" "}
-              <input name={key} required defaultValue={key === "niche_pack" ? "care_software_au" : ""} />
+              <input name={key} required defaultValue={fact(key)} />
             </label>
           ))}
           <label>Background colour <input name="background" type="color" defaultValue="#0b2545" /></label>
@@ -237,9 +256,13 @@ export default function Onboarding() {
       {(state?.next === "goal" || (state?.next === "mandate" && !fit)) && (
         <form onSubmit={goal}>
           <label>Monthly ad budget <input name="monthly" type="number" min="1" step="1" required /></label>
+          <label>
+            Does that budget have to cover a tax Meta adds on top, such as GST? Its rate in %, or
+            leave empty <input name="tax" type="number" min="0" max="50" step="0.1" />
+          </label>
           <label>Target cost per lead (leave empty if you do not know) <input name="cpl" type="number" min="1" step="0.01" /></label>
-          <label>What the ads offer <input name="offer" required /></label>
-          <label>Countries (two letters) <input name="locations" required defaultValue="AU" /></label>
+          <label>What the ads offer <input name="offer" required defaultValue={fact("offer")} /></label>
+          <label>Countries (two letters) <input name="locations" required defaultValue={fact("locations")} /></label>
           <button>Check the fit</button>
         </form>
       )}
@@ -250,11 +273,21 @@ export default function Onboarding() {
           <p>
             Spending limits: {money(fit.mandate.daily_cap)} a day,{" "}
             {money(fit.mandate.weekly_cap)} a week, {money(fit.mandate.monthly_cap)} a month,
+            before tax,
             paid by you to Meta. The daily ad budget would be about{" "}
             {money(fit.daily_budget_minor)}. Budgets change by at most 20% every 3 days, you
             approve changes, and our safety monitor may pause your ads. It runs for a year.
           </p>
-          <label>Countries (two letters) <input name="locations" required defaultValue="AU" /></label>
+          <label>Countries (two letters) <input name="locations" required defaultValue={fact("locations")} /></label>
+          {area && (
+            <p>
+              Ads will show only within {area.radius_km} km of{" "}
+              <a href={mapLink(area.latitude, area.longitude)} target="_blank" rel="noreferrer">
+                this point
+              </a>
+              . Check it before you sign.
+            </p>
+          )}
           <label>Your full name <input name="signer_name" required /></label>
           <label><input type="checkbox" name="accept" required /> I accept these limits</label>
           <button>Sign</button>

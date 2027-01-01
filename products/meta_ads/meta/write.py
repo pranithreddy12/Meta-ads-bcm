@@ -75,6 +75,18 @@ def _hash(body: Any) -> str | None:
     return None
 
 
+def _where(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """A pin and a radius in place of the country: Meta adds up the places it is given. Basic
+    targeting reference, read 2027-01-01."""
+    area = spec.get("area")
+    if not area:
+        return {"countries": spec["countries"]}
+    pin = {"latitude": area["latitude"], "longitude": area["longitude"]}
+    return {
+        "custom_locations": [{**pin, "radius": area["radius_km"], "distance_unit": "kilometer"}]
+    }
+
+
 def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dict[str, str]:
     j = json.dumps
     if kind is Kind.LEAD_FORM:
@@ -84,6 +96,11 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
             if q.get("options"):
                 custom["options"] = [{"key": o["key"], "value": o["label"]} for o in q["options"]]
             questions.append(custom)
+        also = spec.get("also_consent")
+        if also:
+            questions.append({"type": "PHONE", "key": "phone_number"})
+        boxes = [(spec["consent_key"], spec["consent_text"])]
+        boxes += [(also["key"], also["text"])] if also else []
         return {
             "name": name,
             "questions": j(questions),
@@ -96,12 +113,13 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
                     "body": {"text": spec["consent_text"]},
                     "checkboxes": [
                         {
-                            "text": spec["consent_text"],
-                            "key": spec["consent_key"],
+                            "text": words,
+                            "key": key,
                             # Consent must be a choice, never a condition or a default.
                             "is_required": False,
                             "is_checked_by_default": False,
                         }
+                        for key, words in boxes
                     ],
                 }
             ),
@@ -128,7 +146,7 @@ def payload(kind: Kind, name: str, spec: Mapping[str, Any], page_id: str) -> dic
             "promoted_object": j({"page_id": page_id}),
             "targeting": j(
                 {
-                    "geo_locations": {"countries": spec["countries"]},
+                    "geo_locations": _where(spec),
                     "age_min": 18,  # a hard limit, like location; Meta allows 18-25 here
                     "targeting_automation": {"advantage_audience": 1},
                 }
@@ -295,7 +313,13 @@ class LiveMeta(Checks):
     def differences(
         self, kind: Kind, name: str, spec: Mapping[str, Any], read: MetaObject
     ) -> list[str]:
-        return readback.differences(kind, payload(kind, name, spec, self.page_id), read.raw)
+        wrong = readback.differences(kind, payload(kind, name, spec, self.page_id), read.raw)
+        if kind is Kind.AD_SET and spec.get("area"):
+            # Meta says which country the pin is in: latitude and longitude swapped land elsewhere.
+            pins = read.raw.get("targeting", {}).get("geo_locations", {}).get("custom_locations")
+            found = {p.get("country") for p in pins or []} - {None, *spec["countries"]}
+            wrong += ["targeting.country"] if found else []
+        return wrong
 
     async def set_status(self, object_id: str, status: Status) -> None:
         await self._post(_number(object_id), {"status": status.value.upper()})

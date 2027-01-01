@@ -26,6 +26,11 @@ class Email:
     unsubscribe_url: str
 
 
+class NotSent(Exception):
+    """The mail server could not be reached or refused our login: nothing can have gone out, so
+    it is safe to send again. Any other error may have come after the message was taken."""
+
+
 class Mailer(Protocol):
     status: str  # what a message becomes after send()
 
@@ -59,11 +64,20 @@ class SmtpMailer:
 
     def _send(self, email: Email) -> None:
         env = os.environ
-        with smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT", "587")), timeout=20) as smtp:
-            # The default context does not check certificates; this one does, before the login.
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
-            smtp.send_message(compose(email, env["EMAIL_FROM"]))
+        message = compose(email, env["EMAIL_FROM"])
+        ready = False
+        try:
+            port = int(env.get("SMTP_PORT", "587"))
+            with smtplib.SMTP(env["SMTP_HOST"], port, timeout=20) as smtp:
+                # The default context does not check certificates; this one does, before the login.
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
+                ready = True
+                smtp.send_message(message)
+        except OSError as error:  # smtplib's own errors are OSErrors too
+            if ready:
+                raise
+            raise NotSent(type(error).__name__) from error
 
     async def send(self, email: Email) -> None:
         await asyncio.to_thread(self._send, email)

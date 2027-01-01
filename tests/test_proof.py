@@ -116,12 +116,14 @@ async def test_a_question_is_paid_for_once_and_the_limit_stops_everything(tmp_pa
     assert book.spent() == 24_000
     with pytest.raises(proof.Stop):  # it may have been billed, so it counts at its worst
         await ask(config, "s", "lost", Word)
-    assert book.spent() > 24_000 + 8000 * 20
+    assert book.spent() > 24_000 + config.max_tokens * 20
 
     with pytest.raises(proof.Stop):
         for n in range(99):
             await ask(config, "s", f"{n}", Word)
-    assert 0.7e6 < book.spent() <= 1e6
+    dearest = max(out for _, out in config.prices.values())
+    # It stops only when one more worst case (and a few letters in) would not fit.
+    assert 1e6 - config.max_tokens * dearest - 1000 < book.spent() <= 1e6
     assert proof.Book(path, most_usd=500).most == 30e6
     assert not issubclass(proof.Stop, Exception)
 

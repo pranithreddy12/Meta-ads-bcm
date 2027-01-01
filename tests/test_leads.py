@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import smtplib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from sqlalchemy import text
 from apps.api.main import app as api
 from apps.api.main import get_sessions
 from apps.connect_meta import connect
-from core import email, killswitch, niche, vault
+from core import alerts, email, killswitch, niche, vault
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 from core.events import dispatch_pending
@@ -364,3 +365,79 @@ async def test_a_lead_that_arrives_while_a_product_is_off_is_kept(world: World, 
     await switch("installed")
     await world.work()
     assert len(world.mail.sent) == 1
+
+
+async def test_a_first_email_waits_for_a_mail_server_that_is_down(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[str] = []
+
+    async def operator(subject: str, body: str) -> bool:
+        told.append(subject)
+        return True
+
+    async def down(message: email.Email) -> None:
+        raise email.NotSent("down")
+
+    monkeypatch.setattr(alerts, "operator", operator)
+    world.lead()
+    world.lead("1002", work_email="kim@example.test")
+    await world.deliver()
+    with monkeypatch.context() as broken:
+        broken.setattr(world.mail, "send", down)
+        await world.work()
+    assert await world.rows("SELECT status, sent_at FROM messages") == [("queued", None)]
+    assert await world.rows("SELECT stage FROM lead_stages") == [("new",)]
+    await world.work()
+    assert [m.to for m in world.mail.sent] == ["sam@example.test"] and told == []
+
+    world.mail.fail = True  # this one may have been taken, so it is not sent again
+    await world.deliver("1002")
+    await world.work()
+    await world.work()
+    assert len(world.mail.sent) == 1 and told == ["A new lead got no reply"]
+
+
+async def test_only_an_error_before_the_message_is_safe_to_send_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Smtp:
+        def __init__(self, *_: object, **__: object) -> None: ...
+        def __enter__(self) -> "Smtp":
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+        def starttls(self, **_: object) -> None: ...
+        def login(self, *_: str) -> None:
+            if refuses == "login":
+                raise smtplib.SMTPAuthenticationError(535, b"no")
+
+        def send_message(self, _: object) -> None:
+            raise smtplib.SMTPServerDisconnected("gone")
+
+    for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM"):
+        monkeypatch.setenv(name, "a@b.test")
+    monkeypatch.setattr(smtplib, "SMTP", Smtp)
+    message = email.Email("x@y.test", "A", "a@b.test", "s", "b", "")
+    refuses = "login"
+    with pytest.raises(email.NotSent):
+        await email.SmtpMailer().send(message)
+    refuses = "message"
+    with pytest.raises(smtplib.SMTPServerDisconnected):
+        await email.SmtpMailer().send(message)
+
+
+async def test_leads_from_a_long_outage_arrive_but_not_those_from_before_us(world: World) -> None:
+    now = datetime.now(UTC)
+    fields = {"full_name": "Sam", "work_email": "sam@example.test"}
+    for lead_id, days in (("2001", 5), ("2002", 20)):
+        world.meta.add(RawLead(lead_id, "form1", fields, frozenset()), now - timedelta(days=days))
+    await ingest.backfill(world.sessions["app"], world.tenant)
+    assert await world.rows("SELECT * FROM leads") == []  # connected today: not ours
+    world.lead("2000")
+    await ingest.ingest(world.sessions["app"], world.tenant, "2000")
+    async with world.sessions["admin"]() as session, session.begin():
+        await session.execute(text("UPDATE leads SET created_at = now() - interval '30 days'"))
+    await ingest.backfill(world.sessions["app"], world.tenant)
+    ids = await world.rows("SELECT external_lead_id FROM leads ORDER BY 1")
+    assert ids == [("2000",), ("2001",)]

@@ -34,6 +34,45 @@ old cap and emails you. A reserve (`report_lag_hours`, `check_minutes` in `confi
 and `config/watchdog.yaml`) is held back, so a mandate needs, per 1 of daily budget, at least
 1.8 daily, 14.1 weekly and 36.8 monthly.
 
+## The server
+One Linux server with Docker, 4 GB of memory or more [A], ports 80 and 443 open, and a domain name that
+points at it. Everything restarts by itself after a crash or a reboot.
+
+    cp .env.example .env && chmod 600 .env    # fill it in, the production part at the end too
+    docker compose -f docker-compose.prod.yml up -d --build
+    docker compose -f docker-compose.prod.yml ps
+    docker compose -f docker-compose.prod.yml exec worker python -m core.alerts   # a test email
+
+`migrate` runs first and stops: that is normal. In Clerk, allow `https://<DOMAIN>`. At Meta, use
+`https://<DOMAIN>/webhooks/meta`. Reel Studio on the same server: `REEL_URL=http://host.docker.internal:<port>`.
+
+**Upgrade:** make a backup (below), `git pull`, then `up -d --build` again. It migrates by itself.
+Database changes only add, so the version before still runs on the newer database.
+
+**Commands** in this file written `uv run python -m X` are
+`docker compose -f docker-compose.prod.yml run --rm migrate python -m X` here. One that also needs
+`DATABASE_URL` or the vault keys (`apps.set_mode`) runs in `worker`, given the migrator's address:
+`exec -e DATABASE_URL_MIGRATOR=postgresql+asyncpg://postgres:<password>@postgres:5432/platform worker ...`.
+
+## Backups
+Once a day the database and the files go to `BACKUP_TO`, off the server. Dumps also stay on the
+server for 14 days. `BACKUP FAILED` in `logs backup` means it is trying again each hour. Set
+`BACKUP_PING_URL` so an outside monitor emails you when none arrives. The vault keys are not in
+it: keep a copy of them somewhere else, or every client has to connect Facebook again. Backups hold
+leads' details. Let the storage delete `db/` and `files-removed/` after 30 days or so, never `files/`.
+
+    docker compose -f docker-compose.prod.yml exec backup sh /backup.sh once     # one now
+
+**Restore drill**, before the first client and after big changes. It touches nothing live:
+
+    docker compose -f docker-compose.prod.yml exec backup sh -c 'createdb drill && \
+      pg_restore -d drill "$(ls /backups/*.dump | tail -1)" && \
+      psql -d drill -c "SELECT count(*) FROM tenants" && dropdb drill'
+
+For real, on a new server: start only `postgres` and `storage`, restore into `platform` with
+`pg_restore --clean --if-exists -d platform`, copy `files/` back into the `files` volume with
+`storage` stopped, put the same `.env` back, then start everything.
+
 ## Rotate the vault key
 Add a new id to `VAULT_KEYS`, point `VAULT_KEY_ID` at it, restart. Keep old ids: existing
 tokens are decrypted with the key they were written with.
@@ -45,6 +84,16 @@ tokens are decrypted with the key they were written with.
    `expired`, `failed`, `sending` (worker died mid-send: check the provider before resending),
    `simulated` (EMAIL_MODE is not smtp).
 3. No message row: no consent ticked, no email, or a brain fact or niche pack is missing.
+
+## The business was not told of a lead
+The `tell_new_leads` job runs every minute over leads stored in the last 7 days, and records
+`lead.told` in the audit log only when a mail server took the email. After a day you are told too. Check
+the client's `contact_email` and the SMTP settings.
+
+## "Stop rule reached" and "Claude keeps failing"
+The stop rule comes from the client's Business settings and is told once: the ads still run, so look,
+and pause if you agree. Changing either number starts a new count. Claude failing three times in a
+row emails you once a day with the last reason; `brain_turns.error` has them all.
 
 ## Watchdog
 Must be running whenever ads are. Each cycle (15 minutes) logs `checked N tenants`; no such

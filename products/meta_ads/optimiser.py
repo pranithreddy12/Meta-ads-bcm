@@ -193,6 +193,19 @@ async def new_batch(ctx: TenantContext) -> None:
         await audit.record(ctx.session, ctx.tenant_id, "optimiser", "ads.requested", str(made))
 
 
+async def areas(ctx: TenantContext) -> dict[str, dict[str, Any]]:
+    """Where each campaign we launched shows its ads, when that is less than the country. Of a
+    campaign that is not ours we do not know, so a signed area stops us spending more on it."""
+    rows = await ctx.session.execute(
+        text(
+            "SELECT d.meta_id, l.area FROM launches l JOIN desired_objects d "
+            "ON d.launch_id = l.id AND d.kind = 'campaign' AND d.meta_id IS NOT NULL "
+            "WHERE l.area IS NOT NULL"
+        )
+    )
+    return {r.meta_id: r.area for r in rows}
+
+
 async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) -> None:
     from products.meta_ads import changes  # it needs snapshot() from here
 
@@ -215,7 +228,7 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
             thresholds = thresholds.model_copy(update={"step_pct": step})
         from products.meta_ads import launch  # it imports this module
 
-        driven = await launch.brain_drives(ctx)
+        driven, shown_in = await launch.brain_drives(ctx), await areas(ctx)
         for campaign in await campaigns(ctx, today, account.timezone):
             for p in rules.propose(campaign, settings.target_cpl_minor, thresholds):
                 verdict, queued = None, None
@@ -229,6 +242,7 @@ async def optimise(app: Sessions, tenant_id: UUID, now: datetime | None = None) 
                         daily_budget_minor=p.new_budget,
                         offer=settings.offer,
                         locations=tuple(settings.locations),
+                        area=shown_in.get(p.target),
                     )
                     # Would it pass if clicked? Only then is it worth asking for a click.
                     clicked = replace(state, approved_hash=policy.action_hash(action))

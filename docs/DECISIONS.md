@@ -50,14 +50,16 @@ These override `DESIGN.md` where they differ. Each takes effect in the phase tha
 
 ## Phase 2
 - A first reply needs the ticked consent box, even though it answers an enquiry.
-- Email is sent at most once. A crash mid-send leaves `sending`; a failure leaves `failed`.
-  Neither is retried automatically.
+- Email is sent at most once. A crash mid-send leaves `sending`; a failure after the mail
+  server was reached leaves `failed`, and the operator is told. Neither is retried automatically.
+  A server that cannot be reached, or refuses our login, is tried again for 24 hours.
 - A queued email older than 24 hours expires. A kill switch holds it until then.
 - `JobSpec.run` takes (sessions, tenant id) and manages its own transactions.
 - `meta_ads` consumes nothing yet; `lead.stage_changed` is consumed in phase 7.
 - Live lead reads need `META_LIVE_READ=1` and an allowlisted ad account. No Meta writes exist.
 - The webhook answers after storing ids only. The worker fetches, retrying with backoff; the
-  15 minute backfill (24 hour window) covers what it gives up on.
+  15 minute backfill (7 day window, never from before we were first connected)
+  covers what it gives up on.
 - Email goes through SMTP, so any provider works. Phone and SMS follow-up are not built.
 - Lead and Leads screens are not built: there is no web app yet.
 
@@ -517,3 +519,21 @@ Asked for after the CEO review, ahead of the order in `docs/PILOT.md`.
 - A send with no clear answer is marked `unknown`, the operator is emailed and it is never resent.
 - Needs `pages_manage_posts` (App Review for clients outside the app's own business).
 - Not verified against real Meta: getting the Page's token with the stored token.
+
+## The pilot's build list (2027-01-01)
+
+Asked for: the seven items left in `docs/PILOT.md`.
+
+- **Business settings are one private fact** (`core/business.py`), and the pack named `own` is made
+  from them, so scoring, ads, the form and the first email did not change. Pack files still work.
+- A good answer is worth 30 points [A]. A question's key comes from its words, so an old answer is
+  never scored by a reworded question.
+- **An area replaces the country in what Meta is sent**: Meta adds places up, so sending both would
+  reach the whole country. It is part of the signed limits and of what an approval covers. 1 to 80 km
+  is Meta's range; at least 25 km for special category ads is an assumption [A].
+- **Calls and WhatsApp are a second optional box**, recorded as two consents. The box's key and words are
+  kept with the form, so a later change of settings does not change what an earlier lead agreed to.
+- **New-lead, stop-rule and brain-failure emails** are recorded only when a mail server took them. The
+  stop rule counts from the day its numbers were set, by spend before tax.
+- With ads not in English, autopilot works as supervised, and a rejected ad waits for a person.
+- **The server runs one job at a time**, as all tests do. A lead can wait behind a long model call.

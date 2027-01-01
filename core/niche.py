@@ -1,4 +1,5 @@
-"""Niche behaviour is data: niches/<key>.yaml, stored as immutable versions."""
+"""Niche behaviour is data: what the business entered itself (core/business.py), or
+niches/<key>.yaml stored as immutable versions."""
 
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 
+from core import business
 from core.contract import TenantContext
 from core.db import Sessions
 
@@ -84,7 +86,39 @@ async def load_packs(admin: Sessions, folder: Path = Path("niches")) -> None:
                 raise ValueError(f"{path}: changed without raising its version")
 
 
+ANGLES = ["pain", "result", "proof", "comparison", "question"]
+
+
+def from_settings(s: business.Settings) -> NichePack:
+    questions, rules = [], list[dict[str, str | int]]()
+    for asked in s.questions:
+        key = business.key_for(asked.label)
+        options = [Option(key=business.key_for(a), label=a) for a in asked.answers]
+        questions.append(Question(key=key, label=asked.label, options=options))
+        for good in asked.good:
+            points = business.GOOD
+            rules.append({"question": key, "equals": business.key_for(good), "points": points})
+        if asked.at_least:
+            rules.append({"question": key, "at_least": asked.at_least, "points": business.GOOD})
+    return NichePack(
+        key=business.PACK,
+        version=1,
+        offers=[],  # the confirmed offer, or what the mandate covers
+        ad_angles=ANGLES,
+        form_questions=questions,
+        score_rules=rules,
+        follow_up_copy={"first_email": s.first_email},
+        banned_phrases=s.banned_phrases,
+        special_category_hints=[],
+        cost_per_lead_range=(0, 0),  # not known until the first weeks are measured
+        currency="",
+    )
+
+
 async def latest(ctx: TenantContext, key: str) -> NichePack | None:
+    if key == business.PACK:
+        settings = await business.load(ctx)
+        return from_settings(settings) if settings else None
     data = await ctx.session.scalar(
         text(
             "SELECT data FROM niche_pack_versions WHERE key = :k ORDER BY version DESC LIMIT 1"

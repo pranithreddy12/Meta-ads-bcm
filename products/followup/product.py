@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from core import crm, email, killswitch, niche
+from core import alerts, crm, email, killswitch, niche
 from core.contract import (
     Action,
     CheckResult,
@@ -83,8 +83,9 @@ async def on_lead(ctx: TenantContext, event: Event) -> None:
     )
 
 
-async def _claim(app: Sessions, tenant_id: UUID) -> tuple[UUID, UUID, email.Email | None] | None:
-    """Mark one queued message as sending, after re-checking that it may still go."""
+async def _claim(app: Sessions, tenant_id: UUID) -> tuple[UUID, UUID, email.Email | str] | None:
+    """Mark one queued message as sending, after re-checking that it may still go. A word in place
+    of the email is why it may not."""
     async with tenant_session(app, tenant_id) as session:
         ctx = TenantContext(tenant_id, session)
         if any(k.matches("followup", "") for k in await killswitch.active(ctx)):
@@ -116,7 +117,7 @@ async def _claim(app: Sessions, tenant_id: UUID) -> tuple[UUID, UUID, email.Emai
             text("UPDATE messages SET status = :s WHERE id = :id"), {"s": status, "id": row.id}
         )
         if status != "sending":
-            return row.id, row.lead_id, None
+            return row.id, row.lead_id, status
         assert lead
         return (
             row.id,
@@ -133,20 +134,32 @@ async def _claim(app: Sessions, tenant_id: UUID) -> tuple[UUID, UUID, email.Emai
 
 
 async def send_queued(app: Sessions, tenant_id: UUID) -> None:
-    """At most once: a crash mid-send leaves 'sending' for the operator, never a second email."""
+    """At most once: a crash mid-send leaves 'sending' for the operator, never a second email.
+    While the mail server cannot be reached messages wait, for a day."""
+
+    async def unanswered(lead_id: UUID, why: str) -> None:
+        text_ = f"Tenant {tenant_id}, lead {lead_id}: {why}. Ask the client to reply by hand."
+        await alerts.operator("A new lead got no reply", text_)
+
     sender = mailer or email.mailer_from_env()
     for _ in range(50):
         claimed = await _claim(app, tenant_id)
         if claimed is None:
             return
         message_id, lead_id, outgoing = claimed
-        if outgoing is None:
+        if isinstance(outgoing, str):
+            if outgoing == "expired":
+                await unanswered(lead_id, "the first email could not be sent for a day")
             continue
         try:
             await sender.send(outgoing)
             status = sender.status
+        except email.NotSent:
+            status = "queued"
+            raise
         except Exception:
             status = "failed"
+            await unanswered(lead_id, "the mail server refused the email or broke off")
             raise
         finally:
             async with tenant_session(app, tenant_id) as session:
@@ -155,9 +168,9 @@ async def send_queued(app: Sessions, tenant_id: UUID) -> None:
                         "UPDATE messages SET status = :s, sent_at = CASE WHEN :ok THEN now() END "
                         "WHERE id = :id"
                     ),
-                    {"s": status, "ok": status != "failed", "id": message_id},
+                    {"s": status, "ok": status == sender.status, "id": message_id},
                 )
-                if status != "failed":
+                if status == sender.status:
                     await crm.set_stage(
                         TenantContext(tenant_id, session), lead_id, "contacted", "followup"
                     )

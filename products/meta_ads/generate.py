@@ -68,17 +68,24 @@ STRATEGIST = (
     f"You plan lead generation ads for a small business. {COMMON} Choose the offer from "
     "`allowed_offers`, word for word. Give one distinct idea for each of the angles you use, "
     "drawn from `angles`. When there is an `idea`, build the ads on it as far as `facts` and "
-    "`approved_claims` allow. The category is EMPLOYMENT only if the ads recruit staff. The lead "
+    "`approved_claims` allow. When there is a `chosen_plan`, the owner picked it: speak to its "
+    "`audience` and build the ideas on its `messages` in the same way. It is no proof of a "
+    "fact. The category is EMPLOYMENT only if the ads recruit staff. The lead "
     "form and budgets are decided elsewhere."
 )
 CREATIVE = (
     f"You write Meta feed ads that a business owner would publish unedited. {COMMON} Write "
     "exactly `count` ads, each testing a different idea from the plan, in the business's tone "
-    "and plain Australian English. The only factual claims you may make about the business are "
+    "and in plain `facts.language`, or without one in the plain English of the countries in "
+    "`facts.locations`. When there is a `chosen_plan`, "
+    "speak to its `audience`. The only factual claims you may make about the business are "
     "those in `approved_claims`; put the ids of the ones an ad relies on in `claim_ids`. Use "
     "no numbers, superlatives, reviews or customer quotes that those claims do not contain. "
     "Describe the product and the work, never the reader's own traits or circumstances. Keep "
-    "within `max_length` characters for each field. When a sheet of the business's own photos "
+    "within `max_length` characters for each field, use none of `banned_phrases`, and never "
+    "write 'you are' or 'are you'. When there is `put_right`, it says what was wrong with the ads "
+    "in `your_last_answer`: give all `count` ads again with those faults gone and the others "
+    "unchanged. When a sheet of the business's own photos "
     "is attached, set `photo` to the number of the one that suits each ad, or 0 if none does. "
     "A photo is no evidence for a claim."
 )
@@ -135,6 +142,20 @@ async def brief(ctx: TenantContext) -> Brief:
     return Brief(facts, claims, brand, pack, offers, logo, await brain.notes(ctx))
 
 
+async def chosen(ctx: TenantContext, offers: list[str]) -> dict[str, Any]:
+    """Of the plan option the owner picked last: who to speak to, about what. Empty when there is
+    none, or its offer may no longer be advertised."""
+    option = await ctx.session.scalar(
+        text(
+            "SELECT content->'options'->chosen FROM strategies WHERE chosen IS NOT NULL "
+            "ORDER BY chosen_at DESC LIMIT 1"
+        )
+    )
+    if not option or option["offer"] not in offers:
+        return {}
+    return {k: option[k] for k in ("audience", "offer", "messages")}
+
+
 PHOTOS = 9  # [A] the newest ones: what fits on one sheet
 
 
@@ -162,7 +183,13 @@ async def build(
     async with tenant_session(app, tenant_id) as session:
         b = await brief(TenantContext(tenant_id, session))
         own = await photos(TenantContext(tenant_id, session))
-    offers, idea = b.offers, {}
+        # A recommendation is newer than the plan and says itself what to try.
+        picked = {} if wanted else await chosen(TenantContext(tenant_id, session), b.offers)
+    offers: list[str] = b.offers
+    idea: dict[str, Any] = {}
+    if picked:
+        offers = [picked["offer"]]
+        idea = {"chosen_plan": picked}
     if wanted:
         offers = [o for o in b.offers if o == wanted["offer"]]
         idea = {"idea": wanted["idea"]}
@@ -189,22 +216,41 @@ async def build(
     if plan.offer not in offers:
         raise ValueError(f"the plan chose an offer that is not allowed: {plan.offer}")
     seen = [await draw(render.sheet(own))] if own else []
-    batch = await ai.ask(
-        app,
-        tenant_id,
-        "ads.creative",
-        CREATIVE,
-        {
-            **base,
-            "plan": plan.model_dump(),
-            "count": count,
-            "max_length": rules.max_length,
-            "photo_count": len(own),
-        },
-        Batch,
-        seen,
-    )
-    ads = batch.ads[:count]
+    told = {
+        **base,
+        "plan": plan.model_dump(),
+        **({"chosen_plan": picked} if picked else {}),
+        "count": count,
+        "max_length": rules.max_length,
+        "banned_phrases": [*rules.banned_phrases, *banned],
+        "photo_count": len(own),
+    }
+
+    def judge(ad: Ad) -> tuple[str, list[str]]:
+        words = ad.model_dump(exclude={"claim_ids", "angle", "photo"})
+        return compliance.check(words, ad.claim_ids, b.claims, json.dumps(facts), banned, rules)
+
+    def faults(ads: list[Ad]) -> list[str]:
+        return [f"ad {i}: {why}" for i, a in enumerate(ads) for why in judge(a)[1]]
+
+    ads = (await ai.ask(app, tenant_id, "ads.creative", CREATIVE, told, Batch, seen)).ads[:count]
+    if wrong := faults(ads):
+        last = {"ads": [a.model_dump() for a in ads]}
+        try:
+            again = await ai.ask(
+                app,
+                tenant_id,
+                "ads.creative",
+                CREATIVE,
+                told | {"your_last_answer": last, "put_right": wrong[:20]},
+                Batch,
+                seen,
+            )
+        except ai.AIError as error:  # the first ones are paid for: the good ones are kept
+            log.warning("ads of tenant %s not put right: %s", tenant_id, error)
+        else:
+            if sum(not judge(a)[1] for a in again.ads[:count]) > sum(not judge(a)[1] for a in ads):
+                ads = again.ads[:count]
     reviewed = await ai.ask(
         app,
         tenant_id,
@@ -228,10 +274,7 @@ async def build(
 
     results = []
     for i, ad in enumerate(ads):
-        words = ad.model_dump(exclude={"claim_ids", "angle", "photo"})
-        verdict, reasons = compliance.check(
-            words, ad.claim_ids, b.claims, json.dumps(facts), banned, rules
-        )
+        verdict, reasons = judge(ad)
         review = said.get(i)
         if review is None:
             verdict, reasons = "block", [*reasons, "not reviewed"]
@@ -280,7 +323,8 @@ ONE = (
     "for a headline, a new headline. Try a clearly different way in, about the same offer. The "
     "only factual claims you may make about the business are those in `approved_claims`; put the "
     "ids of the ones you rely on in `claim_ids`. Use no numbers, superlatives, reviews or "
-    "customer quotes that those claims do not contain. Never refer to the reader's own traits."
+    "customer quotes that those claims do not contain. Never refer to the reader's own traits. "
+    "Keep the ad's own language and kind of English."
 )
 
 

@@ -36,7 +36,7 @@ async def crm_world(world: World) -> World:
 
 
 async def add(world: World, external_id: str = LEAD, source: str = "meta") -> UUID:
-    lead = crm.NewLead(source, external_id, "Sam", "sam@example.test", "0400", {}, None)
+    lead = crm.NewLead(source, external_id, "Sam", "sam@example.test", "0400", {})
     async with tenant_session(world.sessions["app"], world.tenant) as session:
         added = await crm.add_lead(TenantContext(world.tenant, session), lead)
     assert added

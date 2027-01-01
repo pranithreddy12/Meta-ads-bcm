@@ -170,7 +170,7 @@ async def scored(sessions: dict[str, Sessions], tenant: UUID, answers: dict[str,
     async with tenant_session(sessions["app"], tenant) as session:
         ctx = TenantContext(tenant, session)
         lead_id = await crm.add_lead(
-            ctx, crm.NewLead(uuid4().hex, "meta", "Ann", None, None, answers, None)
+            ctx, crm.NewLead(uuid4().hex, "meta", "Ann", None, None, answers)
         )
         await followup.on_lead(
             ctx, Event(uuid4(), tenant, "lead.created", {"lead_id": str(lead_id)})

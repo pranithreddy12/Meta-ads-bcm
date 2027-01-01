@@ -1,0 +1,15 @@
+# One address for everything. Caddy gets and renews the HTTPS certificate by itself.
+{$DOMAIN} {
+	encode gzip
+	# What Meta and email links call, at PUBLIC_URL.
+	@outside path /webhooks/meta /meta/data-deletion /meta/data-deletion/* /u/*
+	handle @outside {
+		reverse_proxy api:8000
+	}
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

@@ -1,7 +1,8 @@
 # Pilot plan: prove it first
 
 Agreed in the CEO review of 2026-12-29, reviewed again on 2026-12-31 and 2027-01-01 (scope held:
-no new features beyond what the pilot needs). Nothing below has been run against real Meta or the real
+no new features beyond what the pilot needs). **The eight items to build are built and tested on the
+pretend account (2027-01-01).** Nothing below has been run against real Meta or the real
 model. One business has agreed to be the pilot. The wider goal is in [VISION.md](VISION.md).
 
 ## Agreed terms
@@ -22,7 +23,24 @@ Still open:
 With no target cost per lead, nothing is paused or raised because of what a lead costs. Someone
 has to watch for ads that spend without getting leads.
 
-## To build first
+## Built
+
+All eight, tested against the pretend account and a pretend mail server only. Left open by them:
+
+- **Reel Studio is not inside the production file.** Its code is a separate project, and
+  [AD_CONTENT.md](AD_CONTENT.md) gives it its own server. The file connects to it (`REEL_URL`, `REEL_KEY`).
+- **The outside monitor** (order, step 7) hears only from the backup so far, not yet from the worker
+  and watchdog.
+- **Ads in another language** never go out on Claude's word alone: our word rules read English. The
+  email consent line and reels stay in English.
+- **How Meta shows a map point when read back** is taken from its documents. Live test stage C
+  creates it paused; an unexpected extra field stops the launch there (`PIN_DEFAULTS` in
+  `products/meta_ads/meta/readback.py`).
+- **Campaigns not made by this app** get no budget raises while a signed area is in force: we do not know
+  where they show.
+
+The list as it was agreed:
+
 
 1. **The business enters its own settings in the app** (decided 2026-12-31: nothing specific to
    one business lives in a file or in code). See "What the business enters" below. This replaces
@@ -75,7 +93,7 @@ has to watch for ads that spend without getting leads.
    portfolio, permissions, lead form terms, payment method, dataset. Connecting starts a 3-day
    warm-up. Check early that standard access allows lead retrieval and ad writes; if not, the
    pilot waits on App Review.
-3. **Build** the eight items above. Item 7 first. No new Reel Studio features until the pilot runs.
+3. Done 2027-01-01: the eight items above are built. No new Reel Studio features until the pilot runs.
 4. **Full loop trial:** the real model on the pretend account, with the client's brief and inputs,
    from setup to a second round. Read every pick and reason. Would you publish 8 of 10 ads
    (`apps.preview_ads` prints them)? Stays under the US$10 AI budget per business.

@@ -28,7 +28,7 @@ export default function Home() {
       const { id } = await call<{ id: string }>("tenants", "POST", {
         name: form.get("name"),
         currency: String(form.get("currency")).toUpperCase(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone: form.get("timezone"),
       });
       for (const product of ["meta_ads", "followup"]) {
         await call(`tenants/${id}/products/${product}`, "POST");
@@ -53,7 +53,8 @@ export default function Home() {
       {message && <p role="alert">{message}</p>}
       <form onSubmit={create}>
         <label>Business name <input name="name" required maxLength={200} /></label>
-        <label>Currency <input name="currency" required defaultValue="AUD" pattern="[A-Za-z]{3}" /></label>
+        <label>Currency <input name="currency" required placeholder="INR" pattern="[A-Za-z]{3}" /></label>
+        <label>Timezone <input name="timezone" required defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone} /></label>
         <button>Create</button>
       </form>
     </main>

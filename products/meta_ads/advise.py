@@ -95,6 +95,7 @@ class Case:
     form: Mapping[str, Sequence[str]] = field(default_factory=dict)  # asks_now, can_ask
     testing: frozenset[str] = frozenset()  # campaigns in which a test runs
     went_wrong: frozenset[str] = frozenset()  # actions that made things worse here last time
+    shown_in: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # campaign -> area
 
 
 # ---- what the model is told ----
@@ -223,6 +224,7 @@ async def load(ctx: TenantContext, now: datetime | None = None) -> Case:
         account_id=account.external_id,
         settings=await strategy._settings(ctx),
         form=await _form(ctx, k),
+        shown_in=await optimiser.areas(ctx),
         testing=frozenset(
             await ctx.session.scalars(
                 text(
@@ -434,6 +436,7 @@ def _action(case: Case, place: Place, budget: int | None) -> ProposedAction:
         daily_budget_minor=budget,
         offer=case.settings.offer,
         locations=tuple(case.settings.locations),
+        area=case.shown_in.get(place.id),
     )
 
 

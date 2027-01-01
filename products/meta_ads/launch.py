@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 
-from core import ai, alerts, audit, brain, mandates, niche, policy, storage
+from core import ai, alerts, audit, brain, business, mandates, niche, policy, storage
 from core.contract import ActionKind, ProposedAction, TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import compliance, ingest, optimiser, sync
@@ -67,7 +67,15 @@ def action(row: Any, creatives: list[str]) -> ProposedAction:
         daily_budget_minor=row["daily_budget"],
         offer=row["offer"],
         locations=tuple(row["locations"]),
+        area=row["area"],
     )
+
+
+SPECIAL_KM = 25  # [A] Meta's least radius for job, credit and housing ads, where it has one
+
+
+def consent_words(email: str, also: Mapping[str, Any] | None) -> str:
+    return f"{email} . {also['text']}" if also else email
 
 
 def wording(ads: Sequence[Mapping[str, Any]], questions: Sequence[Mapping[str, Any]]) -> str:
@@ -128,6 +136,10 @@ async def request(
     countries = sorted(mandate.locations)
     if not all(len(c) == 2 and c.isalpha() and c.isupper() for c in countries):
         raise ValueError("mandate locations must be two-letter country codes")
+    settings = await business.load(ctx)
+    if settings and settings.area != mandate.area:
+        raise ValueError("where you sell has changed: sign your limits again for the new area")
+    area = mandate.area.model_dump() if mandate.area else None
     conn = await ingest.connection(ctx)
     needed = ("page_id", "ad_account_id", "consent_key", "consent_text")
     if conn is None or not all(conn.ids.get(k) for k in needed):
@@ -144,8 +156,16 @@ async def request(
     rules = compliance.load_rules()
     questions = [q.model_dump() for q in asked(pack, facts)]
     support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
+    legal = await ctx.session.scalar(text("SELECT legal_name FROM tenants"))
+    also = settings.also_consent(str(legal)) if settings else None
+    if also and not legal:
+        raise ValueError("add your business's legal name first")
     wrong = compliance.check_form(
-        questions, conn.ids["consent_text"], pack.banned_phrases, support, rules
+        questions,
+        consent_words(conn.ids["consent_text"], also),
+        pack.banned_phrases,
+        support,
+        rules,
     )
     if wrong:
         raise ValueError(f"the lead form does not pass the checks: {'; '.join(wrong)}")
@@ -157,6 +177,8 @@ async def request(
         if answer not in ("NONE", "EMPLOYMENT"):
             raise ValueError(f"a person needs to decide the special ad category: {doubt}")
         decided, by = answer, user
+    if area and decided != "NONE" and area["radius_km"] < SPECIAL_KM:
+        raise ValueError(f"Meta needs at least {SPECIAL_KM} km around the point for these ads")
 
     launch_id = uuid4()
     short = f"{str(ctx.tenant_id)[:8]}_{str(plan_id)[:8]}_{mandate.version}"
@@ -174,6 +196,7 @@ async def request(
                 "follow_up_url": facts["booking_link"],
                 "consent_key": conn.ids["consent_key"],
                 "consent_text": conn.ids["consent_text"],
+                **({"also_consent": also} if also else {}),
             },
         ),
         (
@@ -189,7 +212,11 @@ async def request(
                 "category_by": by,
             },
         ),
-        (Kind.AD_SET, named(Kind.AD_SET), {"countries": countries}),
+        (
+            Kind.AD_SET,
+            named(Kind.AD_SET),
+            {"countries": countries, **({"area": area} if area else {})},
+        ),
     ]
     for ad in ads:
         content = {k: ad.content[k] for k in ("primary_text", "headline", "description")}
@@ -204,18 +231,20 @@ async def request(
         "daily_budget": daily_budget,
         "offer": plan["offer"],
         "locations": countries,
+        "area": area,
     }
     digest = policy.action_hash(action(row, [str(a.id) for a in ads]))
     await ctx.session.execute(
         text(
             "INSERT INTO launches (id, tenant_id, plan_id, account_id, campaign_name, offer, "
-            "locations, daily_budget, mandate_version, approved_hash, approved_by) VALUES "
+            "locations, area, daily_budget, mandate_version, approved_hash, approved_by) VALUES "
             "(:id, :t, :p, :account_id, :campaign_name, :offer, CAST(:loc AS jsonb), "
-            ":daily_budget, :mandate_version, :h, :u)"
+            "CAST(:where AS jsonb), :daily_budget, :mandate_version, :h, :u)"
         ),
         {
             **row,
             "loc": json.dumps(countries),
+            "where": json.dumps(area) if area else None,
             "id": launch_id,
             "t": ctx.tenant_id,
             "p": plan_id,
@@ -277,6 +306,9 @@ async def brain_drives(ctx: TenantContext) -> str | None:
     if conn is not None and not may_act(conn):
         return None
     found = policy.effective_mode(await policy.load_controls(ctx, "meta_ads", datetime.now(UTC)))
+    if found == "autopilot":
+        english = brain.reads_english(await brain.confirmed_facts(ctx))
+        found = "autopilot" if english else "supervised"
     return None if found == "shadow" else found
 
 
@@ -375,7 +407,7 @@ class Run:
             for form in (o["spec"] for o in self.objects if o["kind"] == Kind.LEAD_FORM):
                 wrong = compliance.check_form(
                     form["questions"],
-                    form["consent_text"],
+                    consent_words(form["consent_text"], form.get("also_consent")),
                     pack.banned_phrases if pack else [],
                     support,
                     compliance.load_rules(),

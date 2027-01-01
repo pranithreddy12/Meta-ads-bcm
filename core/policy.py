@@ -217,6 +217,8 @@ def _reasons(
             reasons.append("mandate:offer")
         if not action.locations or not set(action.locations) <= set(m.locations):
             reasons.append("mandate:location")
+        elif m.area and action.area != m.area.model_dump():
+            reasons.append("mandate:area")
     if s.account is not None:
         if s.account.currency_differs:
             reasons.append("account:currency_differs")

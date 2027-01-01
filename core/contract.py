@@ -42,6 +42,16 @@ class Event:
 EventHandler = Callable[[TenantContext, Event], Awaitable[None]]
 
 
+class Area(BaseModel):
+    """A map point and how far around it ads may show. Meta takes 1 to 80 km."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    radius_km: int = Field(ge=1, le=80)
+
+
 class ActionKind(StrEnum):
     REDUCE_RISK = "reduce_risk"  # pause: skips the gates that only limit spending
     SPEND = "spend"  # create, activate, raise budget
@@ -59,6 +69,7 @@ class ProposedAction:
     daily_budget_minor: int | None = None  # the target's daily budget after the action
     offer: str | None = None
     locations: tuple[str, ...] = ()
+    area: Mapping[str, Any] | None = None  # an Area, when it targets less than the country
 
 
 @dataclass(frozen=True)

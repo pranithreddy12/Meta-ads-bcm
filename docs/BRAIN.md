@@ -12,10 +12,12 @@ choices, checks them and carries them out.**
 ## One turn
 
 1. **Wake.** Something finished (setup, upload, plan, ads made, fresh figures, a result), the
-   owner wrote a note, a date Claude asked for arrived, or a day passed. At most 6 turns a day.
+   owner wrote a note, a date Claude asked for arrived, or a day passed. A turn that
+   failed is tried again after 4 hours. At most 6 turns a day.
 2. **Look.** Code puts together: business facts and the owner's notes, the chosen plan, content
-   waiting, running ads and their figures, past results, what Claude did before and how it went,
-   and the signed limits. No lead's personal details.
+   waiting, the account's figures, past results, its last 15 turns with what was refused and why
+   and what it asked the owner, and the signed limits. Single ads reach it only through the
+   weekly check's advice. No lead's personal details.
 3. **Menu.** Code lists only the steps possible right now. A step that is not listed cannot be
    chosen, so there is no free-form action.
 4. **Pick.** Claude picks one step, says why in plain words, and may say when to look again.

@@ -407,3 +407,46 @@ async def test_a_round_that_did_not_start_is_not_called_done(
     monkeypatch.setattr(turns.act, "propose", nothing)
     result = await turns.carry_out(world.sessions["app"], world.tenant, "new_round", None)
     assert result[:2] == ("refused", "no new round could be started")
+
+
+async def test_it_remembers_why_a_step_was_refused_and_what_it_asked(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    a, _ = tenants
+    await ready(sessions, a)
+    await sql(
+        sessions,
+        "INSERT INTO brain_turns (tenant_id, woke, status, step, reason, content) VALUES "
+        "(:t, 'x', 'done', 'ask_owner', 'r', "
+        '\'{"did": "refused", "why_not": "no room", "ask": "a clip"}\')',
+        t=a,
+    )
+    async with tenant_session(sessions["app"], a) as session:
+        told, _, _, _ = await turns.look(TenantContext(a, session))
+    [past] = told["past_turns"]
+    assert (past["outcome"], past["why_not"], past["asked_owner"]) == (
+        "refused", "no room", "a clip"
+    )
+
+
+@pytest.mark.parametrize("hours, due", [(3, 0), (5, 1)])
+async def test_a_failed_turn_is_tried_again_the_same_day(
+    sessions: dict[str, Sessions],
+    tenants: tuple[UUID, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    hours: int,
+    due: int,
+) -> None:
+    a, _ = tenants
+    await ready(sessions, a)
+    monkeypatch.setattr(ai, "backend", Planner(pick()))
+    await sql(
+        sessions,
+        "INSERT INTO brain_turns (tenant_id, woke, status, created_at) "
+        "VALUES (:t, 'x', 'failed', now() - make_interval(hours => :h))",
+        t=a,
+        h=hours,
+    )
+    await turns.wake(sessions["app"], a)
+    wanted = await sql(sessions, "SELECT woke FROM brain_turns WHERE status = 'wanted'")
+    assert len(wanted) == due

@@ -11,7 +11,7 @@ type Questions = {
   chosen: string[];
 };
 // Edited with their own controls below.
-const HIDDEN = ["brand_kit", "lead_questions", "economics", "notes"];
+const HIDDEN = ["brand_kit", "lead_questions", "economics", "notes", "business_settings", "language", "niche_pack"];
 type Economics = Record<string, number | string | null>;
 // key, question, whether it is money
 const NUMBERS: [string, string, boolean][] = [

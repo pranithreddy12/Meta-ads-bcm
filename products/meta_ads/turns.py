@@ -16,7 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from core import ai, audit, brain, killswitch
+from core import ai, alerts, audit, brain, killswitch
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 from products.meta_ads import (
@@ -38,6 +38,9 @@ log = logging.getLogger(__name__)
 MOST_A_DAY = 6
 WAITS = 14  # days that ready ads may wait before new ones are offered anyway
 QUIET = timedelta(days=1)  # with nothing new, it still looks this often
+RETRY = timedelta(hours=4)  # after a turn that failed or was cut off
+REMEMBERED = 15
+FAILED_IN_A_ROW = 3  # then the operator is told, once a day
 LONGEST = 700
 # Table -> the column whose counts say something moved.
 MOVES = {
@@ -75,7 +78,8 @@ SYSTEM = (
     "is worded. `menu` lists the only steps possible right now: put the id of one in `step`. "
     "Pick the step that most helps the business get good leads within its limits. Waiting is a "
     "good choice when something is under way or there is too little to judge, and do not repeat "
-    "a step `past_turns` shows you already picked unless something has changed. "
+    "a step `past_turns` shows you already picked unless something has changed. There, `why_not` "
+    "is why a step was not carried out and `asked_owner` what you already asked for. "
     "In `reason`, tell the owner why in one to three short sentences of plain English. Type only "
     "figures that appear in the input, and no web addresses. Do not promise results. With "
     "`ask_owner`, put in `ask` exactly what you need from them, such as a clip to film or a "
@@ -209,9 +213,10 @@ async def look(
     mark = hashlib.sha256(json.dumps(steady, sort_keys=True, default=str).encode()).hexdigest()
     past = await _rows(
         ctx,
-        "SELECT created_at::date::text AS day, step, reason, content->>'did' AS outcome "
-        "FROM brain_turns "
-        "WHERE status = 'done' ORDER BY created_at DESC LIMIT 5",
+        "SELECT created_at::date::text AS day, step, reason, content->>'did' AS outcome, "
+        "content->>'why_not' AS why_not, content->>'ask' AS asked_owner FROM brain_turns "
+        "WHERE status = 'done' ORDER BY created_at DESC LIMIT :n",
+        n=REMEMBERED,
     )
     told = steady | {
         "today": k.today.isoformat(),
@@ -222,7 +227,7 @@ async def look(
         },
         "what_the_results_point_to": k.problem,
         "what_came_of_earlier_advice": dict(learn.remembered(await learn.record(ctx)).values()),
-        "past_turns": [dict(p._mapping) for p in past],
+        "past_turns": [{k: v for k, v in p._mapping.items() if v} for p in past],
     }
     return told, menu, mark, targets
 
@@ -425,11 +430,12 @@ async def wake(app: Sessions, tenant_id: UUID) -> None:
                 text(
                     "SELECT status, content->>'mark' AS mark, "
                     "created_at < now() - CAST(:quiet AS interval) AS old, "
+                    "status <> 'done' AND created_at < now() - CAST(:retry AS interval) AS broke, "
                     "coalesce(created_at + make_interval(days => "
                     "nullif((content->>'look_again_days')::int, 0)) <= now(), false) AS due "
                     "FROM brain_turns ORDER BY created_at DESC LIMIT 1"
                 ),
-                {"quiet": QUIET},
+                {"quiet": QUIET, "retry": RETRY},
             )
         ).first()
         if last is None:
@@ -438,6 +444,8 @@ async def wake(app: Sessions, tenant_id: UUID) -> None:
             woke = "the date it asked for"
         elif last.old:
             woke = "a day passed"
+        elif last.broke:
+            woke = "the last look failed"
         elif last.status == "done" and last.mark != (await look(ctx))[2]:
             woke = "something changed"
         else:
@@ -483,6 +491,33 @@ async def run(app: Sessions, tenant_id: UUID) -> None:
             ),
             {**done, "c": json.dumps(content)},
         )
+
+
+async def warn(app: Sessions, tenant_id: UUID) -> None:
+    """A failed turn shows only on the client's page. After a few in a row, email the operator."""
+    async with tenant_session(app, tenant_id) as session:
+        rows = await _rows(
+            TenantContext(tenant_id, session),
+            "SELECT error, created_at > now() - interval '1 day' AS recent, status = 'failed' OR "
+            "(status = 'working' AND created_at < now() - interval '1 hour') AS broke "
+            "FROM brain_turns WHERE status <> 'wanted' ORDER BY created_at DESC LIMIT :n",
+            n=FAILED_IN_A_ROW,
+        )
+        told = await session.scalar(
+            text(
+                "SELECT 1 FROM audit_log WHERE action = 'brain.failing' "
+                "AND created_at > now() - interval '1 day'"
+            )
+        )
+    if told or len(rows) < FAILED_IN_A_ROW or not (rows[0].recent and all(r.broke for r in rows)):
+        return
+    last = rows[0].error or "it was interrupted"
+    body = f"Tenant {tenant_id}: Claude's last {FAILED_IN_A_ROW} looks failed. The last: {last}."
+    if last == ai.SPENT:
+        body += " It starts again next month, or when monthly_budget_usd is raised."
+    if await alerts.operator("Claude keeps failing", body):
+        async with tenant_session(app, tenant_id) as session:
+            await audit.record(session, tenant_id, "brain", "brain.failing", "", after={"e": last})
 
 
 async def shown(ctx: TenantContext) -> dict[str, Any]:

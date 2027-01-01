@@ -17,7 +17,7 @@ and may differ; a difference should block, not pass.
   and no `META_SIMULATOR`.
 - [ ] `uv run python -m core.alerts` arrives in your inbox (first real email test).
 - [ ] Tenant created; `meta_ads` and `followup` installed; legal name; brain facts `offer`,
-  `privacy_url`, `booking_link`, `contact_email`, `niche_pack`.
+  `privacy_url`, `booking_link`, `contact_email`, and the Business settings page saved.
 - [ ] Meta setup from docs/META_SETUP.md, then `python -m apps.connect_meta ...`.
 
 **Connecting starts a 3-day warm-up.** Stages C and D cannot write until it ends.

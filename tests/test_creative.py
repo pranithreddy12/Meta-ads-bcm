@@ -535,7 +535,91 @@ async def test_the_owners_notes_reach_the_writer_but_prove_nothing(
     monkeypatch.setattr(ai, "backend", model)
     await generate.run(sessions["app"], a, link=live_link, draw=drawn)
 
-    assert len(model.seen) == 3
+    assert len(model.seen) == 4  # the writer was asked to put it right, and did not
     assert all(json.loads(seen)["client_notes"] == note for seen in model.seen)
     _, [made] = await results(sessions)
     assert made.verdict == "block"  # a number that is only in the notes supports nothing
+
+
+async def test_ads_follow_the_plan_the_owner_chose_and_are_put_right_once(
+    sessions: dict[str, Sessions],
+    tenants: tuple[UUID, UUID],
+    files: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = tenants[0]
+    claim = await seed(sessions, a, 2)
+    option = {
+        "offer": "product demo",
+        "audience": "managers of small homes",
+        "messages": [{"angle": "pain", "idea": "Sunday night rosters"}],
+        "daily": 777,
+    }
+    async with sessions["admin"]() as session, session.begin():
+        await session.execute(
+            text(
+                "INSERT INTO strategies (tenant_id, month, status, content, chosen, chosen_at) "
+                "VALUES (:t, date_trunc('month', now())::date, 'ready', CAST(:c AS jsonb), 1, "
+                "now())"
+            ),
+            {"t": a, "c": json.dumps({"options": [{**option, "audience": "others"}, option]})},
+        )
+    good = ad("a) Keep rosters in one place.", [claim])
+    batches = [
+        {"ads": [good, ad("b) Are you tired of rosters?", [])]},
+        {"ads": [good, ad("b) Rosters, kept in one place.", [claim])]},
+    ]
+    ok = [{"index": i, "verdict": "pass", "reasons": []} for i in range(2)]
+    model = Fake(Plan=PLAN, Reviews={"reviews": ok})
+
+    async def writing(config: Any, system: str, user: str, schema: Any) -> Any:
+        if schema is generate.Batch:
+            model.answers["Batch"] = batches.pop(0)
+        return await model(config, system, user, schema)
+
+    monkeypatch.setattr(ai, "backend", writing)
+    await generate.run(sessions["app"], a, link=live_link, draw=drawn)
+
+    plan, ads = await results(sessions)
+    assert (plan.status, plan.error) == ("ready", None)
+    assert [x.verdict for x in ads] == ["pass", "pass"] and batches == []
+    strategist, first, second, _ = (json.loads(s) for s in model.seen)
+    wanted = {k: option[k] for k in ("audience", "offer", "messages")}
+    assert strategist["chosen_plan"] == first["chosen_plan"] == wanted  # and no money
+    assert "put_right" not in first and "ad 1" in second["put_right"][0]
+
+
+async def test_a_plan_for_an_offer_no_longer_allowed_is_left_out(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID]
+) -> None:
+    a = tenants[0]
+    async with sessions["admin"]() as session, session.begin():
+        await session.execute(
+            text(
+                "INSERT INTO strategies (tenant_id, month, status, content, chosen, chosen_at) "
+                "VALUES (:t, date_trunc('month', now())::date, 'ready', CAST(:c AS jsonb), 0, "
+                "now())"
+            ),
+            {"t": a, "c": json.dumps({"options": [{"offer": "old offer"}]})},
+        )
+    async with tenant_session(sessions["app"], a) as session:
+        assert await generate.chosen(TenantContext(a, session), ["product demo"]) == {}
+
+
+async def test_a_malformed_reply_is_asked_for_again_once(
+    sessions: dict[str, Sessions], tenants: tuple[UUID, UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+
+    async def clumsy(config: ai.Config, system: str, user: str, schema: type[BaseModel]) -> Any:
+        calls.append(1)
+        if len(calls) != 2:
+            raise ai.Malformed("bad shape")
+        return ai.Reply(schema.model_validate({"ok": True}), config.model, 1, 1)
+
+    monkeypatch.setattr(ai, "backend", clumsy)
+    assert (await ai.ask(sessions["app"], tenants[0], "t", "s", {}, Answer)).ok
+    assert len(await usage(sessions)) == 2  # each call is paid for
+    with pytest.raises(ai.Malformed):
+        await ai.ask(sessions["app"], tenants[0], "t", "s", {}, Answer)
+    assert len(calls) == 4

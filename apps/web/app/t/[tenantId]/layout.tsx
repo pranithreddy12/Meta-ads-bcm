@@ -10,6 +10,7 @@ const PAGES = [
   ["review", "Weekly review"],
   ["leads", "Leads"],
   ["ads", "Ads"],
+  ["settings", "Business settings"],
   ["brain", "Business Brain"],
   ["research", "Research"],
   ["strategy", "Strategy"],

@@ -38,6 +38,8 @@ uv run python -m apps.watchdog.main                       # its own process: DAT
 npm --prefix apps/web run dev                             # needs Clerk keys in apps/web/.env.local
 ```
 
+For an always-on server use `docker-compose.prod.yml` instead: `docs/RUNBOOK.md`, "The server".
+
 ## Test
 
 Database tests need a disposable Postgres and an admin URL. They fail, not skip, without it.

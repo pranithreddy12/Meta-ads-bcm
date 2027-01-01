@@ -24,6 +24,8 @@ ENCODED = {
 # Inside targeting, anything we did not send widens or narrows the audience. Except these,
 # which Meta fills in itself.
 TARGETING_DEFAULTS = {"age_max", "location_types"}
+# What Meta adds to a pin to describe it. They do not move it. Not verified until a real one.
+PIN_DEFAULTS = {"country", "name", "address_string", "primary_city_id", "region_id"}
 
 
 def expected(kind: Kind, sent: Mapping[str, str]) -> dict[str, Any]:
@@ -59,6 +61,8 @@ def _compare(want: Any, got: Any, path: str, targeting: bool) -> list[str]:
         ]
         if targeting:
             extra = set(got) - set(want) - TARGETING_DEFAULTS
+            if "custom_locations" in path:
+                extra -= PIN_DEFAULTS
             wrong += [f"{path}.{k}" for k in sorted(extra)]
         return wrong
     if isinstance(want, list):
@@ -71,6 +75,11 @@ def _compare(want: Any, got: Any, path: str, targeting: bool) -> list[str]:
             for i, (w, g) in enumerate(zip(want, got, strict=True))
             for found in _compare(w, g, f"{path}.{i}", targeting)
         ]
+    if targeting and isinstance(want, float | int) and not isinstance(want, bool):
+        try:  # 10 may read back as 10.0, and a pin within ten metres is the same pin
+            return [] if abs(want - float(got)) < 0.0001 else [path]
+        except (TypeError, ValueError):
+            return [path]
     # A boolean is sent as "true" and read as true.
     return [] if got is not None and _text(want) == _text(got) else [path]
 

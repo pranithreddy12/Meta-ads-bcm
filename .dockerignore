@@ -1,0 +1,15 @@
+# Only the code goes into an image: no secrets, no client material, no history.
+*
+!pyproject.toml
+!uv.lock
+!core
+!products
+!simulator
+!config
+!niches
+!apps
+!docker/backup.sh
+**/__pycache__
+**/node_modules
+**/.next
+**/.env*

@@ -14,7 +14,8 @@ min_contrast: 4.5
 sensitive_questions:
   [religion, race, ethnicity, health, medical, disability, diagnosis, age, date of birth,
    gender, sexual, marital, criminal, income, salary, bank, credit card, passport,
-   tax file number, licence number, political]
+   tax file number, licence number, political, caste, aadhaar, aadhar, pan card, pan number,
+   password, otp, cvv, pin number, disease, illness, diabetes, pregnant, pregnancy, debt, debts]
 # Special ad category, by rule. These mean recruitment.
 employment_phrases:
   [we're hiring, we are hiring, now hiring, job vacancy, job opening, apply for this role,

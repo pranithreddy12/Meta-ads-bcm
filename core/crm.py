@@ -32,7 +32,7 @@ class NewLead:
     email: str | None
     phone: str | None
     answers: Mapping[str, str]
-    consent: Consent | None
+    consents: tuple[Consent, ...] = ()
     ad_id: str | None = None
 
 
@@ -82,7 +82,7 @@ async def add_lead(ctx: TenantContext, lead: NewLead) -> UUID | None:
     )
     if lead_id is None:
         return None
-    if lead.consent:
+    for consent in lead.consents:
         await ctx.session.execute(
             text(
                 "INSERT INTO consents (tenant_id, contact_id, channel, text_shown, source) "
@@ -91,8 +91,8 @@ async def add_lead(ctx: TenantContext, lead: NewLead) -> UUID | None:
             {
                 "t": ctx.tenant_id,
                 "c": contact_id,
-                "ch": lead.consent.channel,
-                "x": lead.consent.text_shown,
+                "ch": consent.channel,
+                "x": consent.text_shown,
                 "s": f"{lead.source}:{lead.external_id}",
             },
         )

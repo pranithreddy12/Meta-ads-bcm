@@ -262,7 +262,8 @@ async def _judge(
     row = (
         await ctx.session.execute(
             text(
-                "SELECT l.campaign_name, l.account_id, l.locations, o.meta_id, o.daily_budget "
+                "SELECT l.campaign_name, l.account_id, l.locations, l.area, o.meta_id, "
+                "o.daily_budget "
                 "FROM launches l JOIN desired_objects d ON d.launch_id = l.id "
                 "AND d.kind = 'campaign' JOIN ad_objects o ON o.meta_id = d.meta_id "
                 "WHERE l.id = :l"
@@ -284,6 +285,7 @@ async def _judge(
         "campaign_name": row.campaign_name,
         "account_id": row.account_id,
         "locations": row.locations,
+        "area": row.area,
         "offer": offer,
         "mandate_version": state.mandate.version if state.mandate else None,
         "daily_budget": row.daily_budget,

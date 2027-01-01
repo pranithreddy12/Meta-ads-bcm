@@ -19,7 +19,10 @@ export function useApi() {
       const text = await response.text();
       const data = text ? JSON.parse(text) : null;
       if (!response.ok) {
-        const detail = typeof data?.detail === "string" ? data.detail : null;
+        const said = data?.detail;
+        const detail = Array.isArray(said)
+          ? said.map((d: { msg: string }) => d.msg.replace("Value error, ", "")).join("; ")
+          : typeof said === "string" ? said : null;
         throw new Error(detail ?? `Request failed (${response.status})`);
       }
       return data as T;

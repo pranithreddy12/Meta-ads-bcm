@@ -3,12 +3,15 @@ worked out from what is stored, so it resumes wherever the client stopped."""
 
 import hashlib
 import hmac
+import json
 import math
 import os
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
@@ -19,9 +22,9 @@ from sqlalchemy import text
 from apps.api.deps import MEMBER, OWNER, Member, get_console, get_sessions, rows
 from apps.connect_meta import release_others, route, save
 from apps.set_mode import set_mode
-from core import billing, brain, policy, vault
+from core import billing, brain, business, niche, policy, vault
 from core.db import Sessions
-from products.meta_ads import ingest, preflight, sync
+from products.meta_ads import compliance, ingest, preflight, sync
 from products.meta_ads.meta.account import LiveAccount
 from products.meta_ads.meta.leads import may_read_live, may_write_live
 from products.meta_ads.meta.login import LiveLogin, Login
@@ -168,8 +171,48 @@ async def finish(
     return {"subscribed": subscribed}
 
 
+@router.get("/tenants/{tenant_id}/business-settings")
+async def business_settings(m: Member = MEMBER) -> business.Settings | None:
+    return await business.load(m.ctx)
+
+
+@router.put("/tenants/{tenant_id}/business-settings", status_code=204)
+async def save_business_settings(body: business.Settings, m: Member = OWNER) -> None:
+    """Checked as the lead form will be, so a question Meta or we would refuse is refused here."""
+    facts = await brain.confirmed_facts(m.ctx)
+    legal = await m.ctx.session.scalar(text("SELECT legal_name FROM tenants"))
+    if body.also_by and not legal:
+        raise HTTPException(409, "add your business's legal name first: the lead form shows it")
+    also = body.also_consent(str(legal))
+    wrong = compliance.check_form(
+        [q.model_dump() for q in niche.from_settings(body).form_questions],
+        also["text"] if also else "",
+        body.banned_phrases,
+        json.dumps({k: v for k, v in facts.items() if k != "brand_kit"}),
+        compliance.load_rules(),
+    )
+    if wrong:
+        raise HTTPException(422, f"the lead form cannot ask this: {'; '.join(wrong)}")
+    # Money is counted from the day the stop rule was given, and again when it is changed.
+    old = await business.load(m.ctx)
+    rule = (body.review_at_minor, body.review_min_qualified)
+    if rule[0] is None:
+        since = None
+    elif old and (old.review_at_minor, old.review_min_qualified) == rule:
+        since = old.review_since
+    else:
+        zone = await m.ctx.session.scalar(text("SELECT timezone FROM tenants"))
+        since = datetime.now(UTC).astimezone(ZoneInfo(str(zone))).date()
+    saved = body.model_copy(update={"review_since": since})
+    await brain.set_fact(m.ctx, business.KEY, saved.model_dump(mode="json"), m.user)
+    await brain.set_fact(m.ctx, "niche_pack", business.PACK, m.user)
+    await brain.set_fact(m.ctx, "language", body.language, m.user)
+
+
 class Goal(BaseModel):
     monthly_budget_minor: int = Field(gt=0, le=1_000_000_000)
+    # Tax Meta adds on top (GST in India), when the budget above has to cover it too.
+    tax_included_pct: float = Field(default=0, ge=0, le=50)
     # Left out by a business that does not know yet: the first weeks measure it.
     target_cpl_minor: int | None = Field(default=None, gt=0, le=10_000_000)
 
@@ -181,14 +224,15 @@ async def budget_fit(body: Goal, m: Member = MEMBER) -> dict[str, Any]:
     path = Path(__file__).parents[2] / "config" / "onboarding.yaml"
     rules = yaml.safe_load(path.read_text("utf-8"))
     config = policy.load_config()
-    daily = int(body.monthly_budget_minor / policy.monthly_factor(config))
+    monthly = int(body.monthly_budget_minor / (1 + body.tax_included_pct / 100))
+    daily = int(monthly / policy.monthly_factor(config))
     target, needed = body.target_cpl_minor, None
     daily_cap, weekly_cap = policy.smallest_caps(daily, config)
     if target is None:
         result = "measure"
     else:
         needed = math.ceil(rules["learning_results_per_week"] * target / 7)
-        if body.monthly_budget_minor / target < rules["refuse_below_leads_per_month"]:
+        if monthly / target < rules["refuse_below_leads_per_month"]:
             result = "refuse"
         else:
             result = "fits" if daily >= needed else "slow"
@@ -199,7 +243,7 @@ async def budget_fit(body: Goal, m: Member = MEMBER) -> dict[str, Any]:
         "mandate": {
             "daily_cap": daily_cap,
             "weekly_cap": weekly_cap,
-            "monthly_cap": body.monthly_budget_minor,
+            "monthly_cap": monthly,
         },
     }
 

@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import json
 import os
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
@@ -25,6 +24,7 @@ from core import (
     alerts,
     audit,
     brain,
+    business,
     crm,
     email,
     killswitch,
@@ -163,16 +163,9 @@ async def put_fact(key: str, body: Fact, m: Member = MEMBER) -> None:
         isinstance(body.value, str) and len(body.value) <= brain.LONGEST_NOTES
     ):
         raise HTTPException(422, f"notes are text of at most {brain.LONGEST_NOTES} characters")
-    await m.ctx.session.execute(
-        text(
-            "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, "
-            "confirmed_at) VALUES (:t, :k, CAST(:v AS jsonb), 'client', :u, now()) "
-            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = CAST(:v AS jsonb), "
-            "source = 'client', confirmed_by = :u, confirmed_at = now()"
-        ),
-        {"t": m.ctx.tenant_id, "k": key, "v": json.dumps(body.value), "u": m.user},
-    )
-    await audit.record(m.ctx.session, m.ctx.tenant_id, m.user, "brain.fact_set", key)
+    if key == business.KEY:
+        raise HTTPException(422, "change these on the Business settings page")
+    await brain.set_fact(m.ctx, key, body.value, m.user)
 
 
 class NewClaim(BaseModel):
@@ -231,6 +224,9 @@ async def latest_mandate(m: Member = MEMBER) -> mandates.Mandate:
 
 @app.post("/tenants/{tenant_id}/mandates", status_code=201)
 async def sign_mandate(body: Signature, m: Member = OWNER) -> dict[str, int]:
+    settings = await business.load(m.ctx)
+    if settings and settings.area != body.terms.area:
+        raise HTTPException(409, "the limits must name the area in your business settings")
     return {"version": await mandates.sign(m.ctx, body.terms, m.user, body.signer_name)}
 
 
@@ -310,7 +306,8 @@ async def leads(m: Member = MEMBER) -> list[dict[str, Any]]:
     return await rows(
         m,
         "SELECT l.id, l.created_at, l.score, l.score IS NULL AS needs_review, "
-        "c.name, c.email, c.phone FROM leads l "
+        "c.name, c.email, c.phone, ARRAY(SELECT DISTINCT channel FROM consents s "
+        "WHERE s.contact_id = c.id ORDER BY 1) AS agreed_to FROM leads l "
         "JOIN contacts c ON c.id = l.contact_id ORDER BY l.created_at DESC LIMIT 200",
     )
 

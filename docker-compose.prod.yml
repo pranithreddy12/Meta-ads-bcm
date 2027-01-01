@@ -1,0 +1,177 @@
+# The always-on server: docs/RUNBOOK.md, "The server". Values come from .env beside this file.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Only ports 80 and 443 are open. Reel Studio runs from its own folder: set REEL_URL and REEL_KEY.
+name: autopilot
+
+x-base: &base
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+x-app: &app
+  <<: *base
+  image: autopilot-app
+  build: { context: ., dockerfile: docker/app.Dockerfile }
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+
+x-mail: &mail
+  EMAIL_MODE: ${EMAIL_MODE:?set in .env}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  OPERATOR_EMAIL: ${OPERATOR_EMAIL:?set in .env}
+
+x-meta: &meta
+  VAULT_KEYS: ${VAULT_KEYS:?set in .env}
+  VAULT_KEY_ID: ${VAULT_KEY_ID:-v1}
+  META_LIVE_READ: ${META_LIVE_READ:-0}
+  META_LIVE_WRITE: ${META_LIVE_WRITE:-0}
+  META_LIVE_ALLOWED_AD_ACCOUNTS: ${META_LIVE_ALLOWED_AD_ACCOUNTS:-}
+
+x-app-env: &app-env
+  <<: [*mail, *meta]
+  DATABASE_URL: postgresql+asyncpg://platform_app:${APP_DB_PASSWORD:?set in .env}@postgres:5432/platform
+  DATABASE_URL_CONSOLE: postgresql+asyncpg://platform_console:${CONSOLE_DB_PASSWORD:?set in .env}@postgres:5432/platform
+  REDIS_URL: redis://redis:6379/0
+  STORAGE_URL: http://storage:9000
+  STORAGE_PASSWORD: ${STORAGE_PASSWORD:?set in .env}
+  META_CLAUDE_AD_ACCOUNTS: ${META_CLAUDE_AD_ACCOUNTS:-}
+  META_APP_ID: ${META_APP_ID:-}
+  META_APP_SECRET: ${META_APP_SECRET:-}
+  META_LOGIN_CONFIG_ID: ${META_LOGIN_CONFIG_ID:-}
+  META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
+  META_TEST_EVENT_CODE: ${META_TEST_EVENT_CODE:-}
+  PUBLIC_URL: https://${DOMAIN:?set in .env}
+  WEB_URL: https://${DOMAIN}
+  UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:?set in .env}
+  CLERK_ISSUER: ${CLERK_ISSUER:?set in .env}
+  CLERK_AUTHORIZED_PARTIES: https://${DOMAIN}
+  OPERATOR_USER_IDS: ${OPERATOR_USER_IDS:-}
+  AI_MODE: ${AI_MODE:-off}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  REEL_URL: ${REEL_URL:-}
+  REEL_KEY: ${REEL_KEY:-}
+
+services:
+  caddy:
+    <<: *base
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  web:
+    <<: *base
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:?set in .env}
+        LEGAL_NAME: ${LEGAL_NAME:?set in .env}
+        CONTACT_EMAIL: ${CONTACT_EMAIL:?set in .env}
+    environment:
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?set in .env}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+      LEGAL_NAME: ${LEGAL_NAME}
+      CONTACT_EMAIL: ${CONTACT_EMAIL}
+
+  api:
+    <<: *app
+    command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000
+    environment: *app-env
+    extra_hosts: ["host.docker.internal:host-gateway"] # Reel Studio, when it is on this server
+
+  worker:
+    <<: *app
+    # ponytail: one job at a time, as tested. A lead can wait behind a long model call; give the
+    # quick jobs a queue and a worker of their own when that is too slow.
+    command: celery -A apps.worker.main worker -P solo -l info
+    environment:
+      <<: *app-env
+      DATABASE_URL_RELAY: postgresql+asyncpg://platform_relay:${RELAY_DB_PASSWORD:?set in .env}@postgres:5432/platform
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  # Keeps its clock in a volume: without it, each restart would put the daily jobs off by a day.
+  scheduler:
+    <<: *app
+    command: celery -A apps.worker.main beat -l info -s /beat/schedule
+    environment: *app-env
+    volumes: ["beat:/beat"]
+
+  watchdog:
+    <<: *app
+    command: python -m apps.watchdog.main
+    environment:
+      <<: [*mail, *meta]
+      DATABASE_URL_WATCHDOG: postgresql+asyncpg://platform_watchdog:${WATCHDOG_DB_PASSWORD:?set in .env}@postgres:5432/platform
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: sh -c "python -m core.migrate && python -m core.niche"
+    environment:
+      DATABASE_URL_MIGRATOR: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/platform
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    <<: *base
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      RELAY_DB_PASSWORD: ${RELAY_DB_PASSWORD}
+      WATCHDOG_DB_PASSWORD: ${WATCHDOG_DB_PASSWORD}
+      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD}
+      POSTGRES_DB: platform
+    healthcheck:
+      # Over the network: the first start also runs a private server that has no roles yet.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "platform"]
+      interval: 5s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+
+  redis:
+    <<: *base
+    image: redis:7
+
+  storage:
+    <<: *base
+    image: minio/minio
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: ${STORAGE_PASSWORD}
+    volumes: ["files:/data"]
+
+  backup:
+    <<: *base
+    build: { context: ., dockerfile: docker/backup.Dockerfile }
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_TO: ${BACKUP_TO:?set in .env, a place that is not this server}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+      RCLONE_CONFIG_OFFSITE_TYPE: s3
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${BACKUP_S3_PROVIDER:-Other}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_REGION: ${BACKUP_S3_REGION:-}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${BACKUP_S3_KEY_ID:-}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+    volumes: ["backups:/backups", "files:/files:ro"]
+
+volumes:
+  caddy:
+  pgdata:
+  files:
+  beat:
+  backups:

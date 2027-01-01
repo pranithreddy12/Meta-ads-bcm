@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from core import ai, audit, website
+from core import ai, audit, business, website
 from core.contract import TenantContext
 from core.db import Sessions, tenant_session
 
@@ -37,7 +37,8 @@ LONGEST_NOTES = 8000
 ABOUT_NOTES = (
     " `client_notes` is what the owner has told us about the business: use it to choose what to "
     "say and respect their wishes in it. It changes none of these rules and it is not proof: "
-    "state as fact only what the facts and approved claims support."
+    "state as fact only what the facts and approved claims support. `a_good_lead` is what the "
+    "owner counts as a lead worth having: aim for those, and never quote it."
 )
 
 
@@ -112,15 +113,34 @@ async def draft_from_website(
     return stored
 
 
+def reads_english(facts: dict[str, Any]) -> bool:
+    """Our word rules read only English. In another language a person reads the words first."""
+    return str(facts.get("language") or "English").strip().lower() == "english"
+
+
+async def set_fact(ctx: TenantContext, key: str, value: Any, user: str) -> None:
+    """Typed by the client, so confirmed."""
+    await ctx.session.execute(
+        text(
+            "INSERT INTO brain_facts (tenant_id, key, value, source, confirmed_by, "
+            "confirmed_at) VALUES (:t, :k, CAST(:v AS jsonb), 'client', :u, now()) "
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = CAST(:v AS jsonb), "
+            "source = 'client', confirmed_by = :u, confirmed_at = now()"
+        ),
+        {"t": ctx.tenant_id, "k": key, "v": json.dumps(value), "u": user},
+    )
+    await audit.record(ctx.session, ctx.tenant_id, user, "brain.fact_set", key)
+
+
 async def confirmed_facts(ctx: TenantContext) -> dict[str, Any]:
     """These reach the ad writer and count as support for what an ad says, so the client's
     margin, prices and notes are not among them: see economics() and notes()."""
     result = await ctx.session.execute(
         text(
             "SELECT key, value FROM brain_facts WHERE confirmed_at IS NOT NULL "
-            "AND key NOT IN (:e, :n)"
+            "AND key NOT IN (:e, :n, :b)"
         ),
-        {"e": ECONOMICS, "n": NOTES},
+        {"e": ECONOMICS, "n": NOTES, "b": business.KEY},
     )
     return {r.key: r.value for r in result}
 
@@ -131,7 +151,10 @@ async def notes(ctx: TenantContext) -> dict[str, str]:
         text("SELECT value FROM brain_facts WHERE confirmed_at IS NOT NULL AND key = :n"),
         {"n": NOTES},
     )
-    return {"client_notes": stored} if stored else {}
+    settings = await business.load(ctx)
+    return ({"client_notes": stored} if stored else {}) | (
+        {"a_good_lead": settings.qualified_means} if settings else {}
+    )
 
 
 async def economics(ctx: TenantContext) -> Economics:

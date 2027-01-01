@@ -73,6 +73,8 @@ async def plan_fix(app: Sessions, tenant_id: UUID, launch_id: UUID, ad: str, of:
             raise Escalate("a video ad was rejected: a person needs to look")
         claims = await brain.approved_claims(ctx)
         facts = await brain.confirmed_facts(ctx)
+        if not brain.reads_english(facts):
+            raise Escalate("an ad that is not in English was rejected: a person needs to look")
         pack = await niche.latest(ctx, str(facts.get("niche_pack", "")))
     support = json.dumps({k: v for k, v in facts.items() if k != "brand_kit"})
     rules = compliance.load_rules()
