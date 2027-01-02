@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner, useOwner } from "../role";
 
 type Plan = {
   id: string;
@@ -40,6 +41,7 @@ const FACTS = [
 
 export default function ReelsPage() {
   const { tenantId } = useParams<{ tenantId: string }>();
+  const owner = useOwner();
   const { isLoaded, isSignedIn, call, blob } = useApi();
   const tenant = `tenants/${encodeURIComponent(tenantId)}`;
   const base = `${tenant}/reels`;
@@ -146,64 +148,66 @@ export default function ReelsPage() {
 
       {data.available && clips.length === 0 && <p>Upload a clip first.</p>}
       {data.available && clips.length > 0 && (
-        <form onSubmit={make}>
-          <label>
-            Clip (6 to 90 seconds, with sound)
-            <select name="clip" required>
-              {clips.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {FACTS.map(([name, label, max, required]) => (
-            <label key={name}>
-              {label}
-              <input name={name} maxLength={max} required={required} />
+        <Owner>
+          <form onSubmit={make}>
+            <label>
+              Clip (6 to 90 seconds, with sound)
+              <select name="clip" required>
+                {clips.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </label>
-          ))}
-          <label>
-            Word people should message you (optional)
-            <input name="cta_word" maxLength={12} />
-          </label>
-          <label>
-            Look
-            <select name="style">
-              <option value="chat">Phone chat</option>
-              <option value="kinetic">Moving type</option>
-            </select>
-          </label>
-          {photos.map((p) => (
-            <div key={p.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={picked.includes(p.id)}
-                  disabled={!picked.includes(p.id) && picked.length >= 10}
-                  onChange={(e) =>
-                    setPicked((now) =>
-                      e.target.checked
-                        ? [...now, p.id]
-                        : now.filter((id) => id !== p.id),
-                    )
-                  }
-                />{" "}
-                Use photo {p.name}
+            {FACTS.map(([name, label, max, required]) => (
+              <label key={name}>
+                {label}
+                <input name={name} maxLength={max} required={required} />
               </label>
-              {picked.includes(p.id) && (
+            ))}
+            <label>
+              Word people should message you (optional)
+              <input name="cta_word" maxLength={12} />
+            </label>
+            <label>
+              Look
+              <select name="style">
+                <option value="chat">Phone chat</option>
+                <option value="kinetic">Moving type</option>
+              </select>
+            </label>
+            {photos.map((p) => (
+              <div key={p.id}>
                 <label>
-                  What {p.name} shows
-                  <input name={`label-${p.id}`} maxLength={30} required />
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(p.id)}
+                    disabled={!picked.includes(p.id) && picked.length >= 10}
+                    onChange={(e) =>
+                      setPicked((now) =>
+                        e.target.checked
+                          ? [...now, p.id]
+                          : now.filter((id) => id !== p.id),
+                      )
+                    }
+                  />{" "}
+                  Use photo {p.name}
                 </label>
-              )}
-            </div>
-          ))}
-          <label>
-            <input type="checkbox" required /> These facts are correct.
-          </label>
-          <button>Make a reel</button>
-        </form>
+                {picked.includes(p.id) && (
+                  <label>
+                    What {p.name} shows
+                    <input name={`label-${p.id}`} maxLength={30} required />
+                  </label>
+                )}
+              </div>
+            ))}
+            <label>
+              <input type="checkbox" required /> These facts are correct.
+            </label>
+            <button>Make a reel</button>
+          </form>
+        </Owner>
       )}
 
       {data.reels.map((reel) => (
@@ -244,15 +248,17 @@ export default function ReelsPage() {
             </button>
           )}
           {reel.status === "ready" && (
-            <button
-              onClick={() =>
-                void run(() => call(`${base}/${reel.id}/approve`, "POST"))
-              }
-            >
-              Approve
-            </button>
+            <Owner>
+              <button
+                onClick={() =>
+                  void run(() => call(`${base}/${reel.id}/approve`, "POST"))
+                }
+              >
+                Approve
+              </button>
+            </Owner>
           )}
-          {reel.status === "approved" && (
+          {owner && reel.status === "approved" && (
             <>
               <details>
                 <summary>Post it on your Page</summary>
@@ -316,14 +322,16 @@ export default function ReelsPage() {
               </details>
             </>
           )}
-          <button
-            onClick={() => {
-              if (window.confirm(`Remove the reel for ${reel.title}?`))
-                void run(() => call(`${base}/${reel.id}/discard`, "POST"));
-            }}
-          >
-            Remove
-          </button>
+          <Owner>
+            <button
+              onClick={() => {
+                if (window.confirm(`Remove the reel for ${reel.title}?`))
+                  void run(() => call(`${base}/${reel.id}/discard`, "POST"));
+              }}
+            >
+              Remove
+            </button>
+          </Owner>
         </section>
       ))}
     </main>

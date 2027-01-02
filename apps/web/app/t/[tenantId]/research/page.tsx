@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Finding = {
   id: string;
@@ -15,6 +16,7 @@ type Finding = {
   source_dated: string | null;
   quote: string | null;
   seen_on: string;
+  expires_on: string;
   by_ai: boolean;
 };
 type Run = { status: string; kept: number; dropped: number; error: string | null };
@@ -93,9 +95,11 @@ export default function ResearchPage() {
       </p>
       {message && <p role="alert">{message}</p>}
       {data?.last_run && <p role="status">{progress(data.last_run)}</p>}
-      <button disabled={busy} onClick={() => void run(() => call(base, "POST"))}>
-        Search the web
-      </button>
+      <Owner>
+        <button disabled={busy} onClick={() => void run(() => call(base, "POST"))}>
+          Search the web
+        </button>
+      </Owner>
 
       {TOPICS.map(([topic, title]) => {
         const found = data?.findings.filter((f) => f.topic === topic) ?? [];
@@ -119,7 +123,7 @@ export default function ResearchPage() {
                       f.source
                     )}
                     . {f.by_ai ? "Found" : "Added by your team, seen"} {day(f.seen_on)}
-                    {f.source_dated && `; page dated ${f.source_dated}`}.{" "}
+                    {f.source_dated && `; page dated ${f.source_dated}`}. Used until {day(f.expires_on)}.{" "}
                     <button
                       aria-label={`Remove: ${f.statement}`}
                       onClick={() => void run(() => call(`${base}/findings/${f.id}`, "DELETE"))}

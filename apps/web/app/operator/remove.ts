@@ -11,7 +11,7 @@ export async function removeBusiness(
 ): Promise<void> {
   const typed = dialogs.prompt(`This deletes ${name} and all its data. Type its name to confirm.`);
   if (!typed) return;
-  if (!dialogs.confirm(`Delete ${name}? We pause their ads first. This cannot be undone.`)) return;
+  if (!dialogs.confirm(`Delete ${name}? We pause the ads first. This cannot be undone.`)) return;
   try {
     await send({ confirm_name: typed, ads_checked: false });
   } catch (e) {

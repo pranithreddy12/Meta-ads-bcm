@@ -176,6 +176,7 @@ async def test_members_can_stop_but_not_sign_release_or_delete(
     for method, path, body in (
         ("POST", f"kill-switches/{stop.json()['id']}/release", None),
         ("POST", "mandates", MANDATE),
+        ("PUT", "brain/facts/offer", {"value": "x"}),
         ("DELETE", "", {"confirm_name": "A"}),
     ):
         url = f"/tenants/{a}/{path}".rstrip("/")

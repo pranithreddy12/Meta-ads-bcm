@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 import { FindingLine, type Finding } from "../FindingLine";
 
 type Target = {
@@ -49,6 +50,7 @@ type Plan = {
   error: string | null;
   content: Content;
   chosen: number | null;
+  chosen_at: string | null;
 };
 type Strategy = {
   currency: string;
@@ -284,6 +286,7 @@ export default function StrategyPage() {
         <>
           <h3>
             {current.name}, chosen for {monthName(chosen.month)}
+            {chosen.chosen_at && ` on ${new Date(chosen.chosen_at).toLocaleDateString()}`}
           </h3>
           <OptionDetails option={current} content={chosen.content} />
         </>
@@ -320,13 +323,15 @@ export default function StrategyPage() {
               {open.chosen === i ? (
                 <p>You chose this one.</p>
               ) : (
-                <button
-                  aria-label={`Choose ${o.name}`}
-                  disabled={busy}
-                  onClick={() => choose(open, i, o.name)}
-                >
-                  Choose this plan
-                </button>
+                <Owner>
+                  <button
+                    aria-label={`Choose ${o.name}`}
+                    disabled={busy}
+                    onClick={() => choose(open, i, o.name)}
+                  >
+                    Choose this plan
+                  </button>
+                </Owner>
               )}
             </section>
           ))}
@@ -341,12 +346,14 @@ export default function StrategyPage() {
         old. Choosing a plan sets your target cost per lead, if the plan has
         one. It does not change your ads or budgets.
       </p>
-      <button
-        disabled={busy || data.missing.length > 0}
-        onClick={() => void run(() => call(base, "POST"))}
-      >
-        {open ? "Make a new plan" : "Make a plan"}
-      </button>
+      <Owner>
+        <button
+          disabled={busy || data.missing.length > 0}
+          onClick={() => void run(() => call(base, "POST"))}
+        >
+          {open ? "Make a new plan" : "Make a plan"}
+        </button>
+      </Owner>
     </main>
   );
 }

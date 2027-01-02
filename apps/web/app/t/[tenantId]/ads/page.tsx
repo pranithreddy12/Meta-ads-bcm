@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Claim = {
   id: string;
@@ -25,7 +26,14 @@ type Plan = {
     content: { primary_text: string; headline: string; description: string };
   }[];
 };
-type Launch = { id: string; status: string; error: string | null };
+type Launch = {
+  id: string;
+  status: string;
+  error: string | null;
+  daily_budget: number;
+  created_at: string;
+  objects: { kind: string; meta_id: string | null; drift: string[] | null }[];
+};
 
 /** The picture that will run, so nobody launches what they have not seen. */
 function AdImage({ path, alt }: { path: string; alt: string }) {
@@ -51,12 +59,14 @@ export default function Ads() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [launches, setLaunches] = useState<Launch[]>([]);
   const [message, setMessage] = useState("");
+  const [currency, setCurrency] = useState("");
 
   const run = useCallback(
     async (work?: () => Promise<unknown>) => {
       setMessage("");
       try {
         await work?.();
+        setCurrency((await call<{ currency: string }>(base)).currency);
         setClaims(await call<Claim[]>(`${base}/claims`));
         setPlans(await call<Plan[]>(`${base}/meta-ads/plans`));
         setLaunches(await call<Launch[]>(`${base}/meta-ads/launches`));
@@ -112,14 +122,18 @@ export default function Ads() {
             {c.approved_at ? (
               <>
                 approved{" "}
-                <button onClick={() => void run(() => call(`${base}/claims/${c.id}/revoke`, "POST"))}>
-                  Withdraw
-                </button>
+                <Owner>
+                  <button onClick={() => void run(() => call(`${base}/claims/${c.id}/revoke`, "POST"))}>
+                    Withdraw
+                  </button>
+                </Owner>
               </>
             ) : (
-              <button onClick={() => void run(() => call(`${base}/claims/${c.id}/approve`, "POST"))}>
-                Approve
-              </button>
+              <Owner>
+                <button onClick={() => void run(() => call(`${base}/claims/${c.id}/approve`, "POST"))}>
+                  Approve
+                </button>
+              </Owner>
             )}
           </li>
         ))}
@@ -131,9 +145,11 @@ export default function Ads() {
       </form>
 
       <h2>Ads to launch</h2>
-      <button onClick={() => void run(() => call(`${base}/meta-ads/plans`, "POST", { ads: 5 }))}>
-        Make new ads
-      </button>{" "}
+      <Owner>
+        <button onClick={() => void run(() => call(`${base}/meta-ads/plans`, "POST", { ads: 5 }))}>
+          Make new ads
+        </button>
+      </Owner>{" "}
       <button onClick={() => void run()}>Refresh</button>
       {plans.map((p) => (
         <section key={p.id}>
@@ -155,18 +171,20 @@ export default function Ads() {
             ))}
           </ul>
           {p.status === "ready" && (
-            <form onSubmit={(e) => launch(p.id, e)}>
-              <label>Daily budget <input name="budget" type="number" min="1" step="0.01" required /></label>
-              <label>
-                Are these job ads?{" "}
-                <select name="category" defaultValue="">
-                  <option value="">Let the checks decide</option>
-                  <option value="NONE">No, not about jobs or hiring</option>
-                  <option value="EMPLOYMENT">Yes, about jobs or hiring</option>
-                </select>
-              </label>
-              <button>Launch</button>
-            </form>
+            <Owner>
+              <form onSubmit={(e) => launch(p.id, e)}>
+                <label>Daily budget <input name="budget" type="number" min="1" step="0.01" required /></label>
+                <label>
+                  Are these job ads?{" "}
+                  <select name="category" defaultValue="">
+                    <option value="">Let the checks decide</option>
+                    <option value="NONE">No, not about jobs or hiring</option>
+                    <option value="EMPLOYMENT">Yes, about jobs or hiring</option>
+                  </select>
+                </label>
+                <button>Launch</button>
+              </form>
+            </Owner>
           )}
         </section>
       ))}
@@ -176,12 +194,22 @@ export default function Ads() {
       <ul>
         {launches.map((l) => (
           <li key={l.id}>
-            {l.status}{l.error ? `: ${l.error}` : ""}{" "}
+            {new Date(l.created_at).toLocaleDateString()}, {(l.daily_budget / 100).toFixed(2)}{" "}
+            {currency} a day: {l.status}{l.error ? `: ${l.error}` : ""}{" "}
             {["blocked", "mismatch", "failed"].includes(l.status) && (
-              <button onClick={() => void run(() => call(`${base}/meta-ads/launches/${l.id}/retry`, "POST"))}>
-                Retry
-              </button>
+              <Owner>
+                <button onClick={() => void run(() => call(`${base}/meta-ads/launches/${l.id}/retry`, "POST"))}>
+                  Retry
+                </button>
+              </Owner>
             )}
+            {l.objects
+              .filter((o) => o.drift)
+              .map((o, i) => (
+                <p key={i} role="alert">
+                  The {o.kind.replace("_", " ")} in Ads Manager no longer matches: {o.drift!.join("; ")}
+                </p>
+              ))}
           </li>
         ))}
       </ul>

@@ -1,8 +1,10 @@
 "use client";
 
-import { SignInButton, useAuth } from "@clerk/nextjs";
+import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useApi } from "../../useApi";
+import { Owner } from "./role";
 
 type Ad = {
   id: string;
@@ -30,6 +32,7 @@ type Change = {
   summary: string;
   before: number | null;
   after: string | null;
+  expires_at: string;
 };
 type Summary = {
   days: number;
@@ -49,40 +52,21 @@ type Summary = {
 
 export default function Dashboard() {
   const { tenantId } = useParams<{ tenantId: string }>();
-  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { isLoaded, isSignedIn, call } = useApi();
+  const base = `tenants/${encodeURIComponent(tenantId)}`;
   const [data, setData] = useState<Summary | null>(null);
   const [message, setMessage] = useState("");
   const [waiting, setWaiting] = useState<Change[]>([]);
 
-  const call = useCallback(
-    async (path: string, init: RequestInit = {}) => {
-      const response = await fetch(
-        `/api/tenants/${encodeURIComponent(tenantId)}/${path}`,
-        {
-          ...init,
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${await getToken()}`,
-          },
-        },
-      );
-      if (!response.ok) throw new Error(`Request failed (${response.status})`);
-      return response;
-    },
-    [tenantId, getToken],
-  );
-
   useEffect(() => {
     if (!isSignedIn) return;
-    call("dashboard?days=7")
-      .then((r) => r.json() as Promise<Summary>)
+    call<Summary>(`${base}/dashboard?days=7`)
       .then(setData)
       .catch((e: Error) => setMessage(e.message));
-    call("meta-ads/changes")
-      .then((r) => r.json() as Promise<Change[]>)
+    call<Change[]>(`${base}/meta-ads/changes`)
       .then(setWaiting)
       .catch((e: Error) => setMessage(e.message));
-  }, [isSignedIn, call]);
+  }, [isSignedIn, base, call]);
 
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
@@ -97,7 +81,7 @@ export default function Dashboard() {
 
   async function answer(id: string, step: "approve" | "reject") {
     try {
-      await call(`meta-ads/changes/${id}/${step}`, { method: "POST" });
+      await call(`${base}/meta-ads/changes/${id}/${step}`, "POST");
       setWaiting((list) => list.filter((c) => c.id !== id));
     } catch (e) {
       setMessage(`Not saved: ${(e as Error).message}`);
@@ -115,6 +99,7 @@ export default function Dashboard() {
               Your ads may still be running. Pause them in Ads Manager.
             </p>
           )}
+          {data.ads_paused === "paused" && <p role="status">Your ads are paused.</p>}
           {data.account_status !== null && data.account_status !== 1 && (
             <p role="alert">
               Your ad account is not active. Check Ads Manager.
@@ -122,20 +107,24 @@ export default function Dashboard() {
           )}
           {waiting.length > 0 && (
             <>
-              <h2>Waiting for your approval</h2>
+              <h2>Waiting for the owner&apos;s approval</h2>
               <ul>
                 {waiting.map((c) => (
                   <li key={c.id}>
                     {c.name === "pause"
                       ? "Pause"
                       : `Daily budget ${money(c.before)} → ${money(Number(c.after))}`}
-                    : {c.summary}{" "}
-                    <button onClick={() => answer(c.id, "approve")}>
-                      Approve
-                    </button>{" "}
-                    <button onClick={() => answer(c.id, "reject")}>
-                      Reject
-                    </button>
+                    : {c.summary} (answer by {new Date(c.expires_at).toLocaleString()}){" "}
+                    <Owner>
+                      <button onClick={() => answer(c.id, "approve")}>
+                        Approve
+                      </button>
+                    </Owner>{" "}
+                    <Owner>
+                      <button onClick={() => answer(c.id, "reject")}>
+                        Reject
+                      </button>
+                    </Owner>
                   </li>
                 ))}
               </ul>
@@ -150,6 +139,9 @@ export default function Dashboard() {
             </li>
             <li>
               Qualified leads<strong>{data.qualified}</strong>
+            </li>
+            <li>
+              Cost per lead<strong>{money(data.cost_per_lead)}</strong>
             </li>
             <li>
               Cost per qualified lead

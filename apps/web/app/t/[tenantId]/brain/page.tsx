@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { OwnerForms } from "../role";
 
 type Fact = { key: string; value: unknown; confirmed_at: string | null };
 type Questions = {
@@ -104,6 +105,7 @@ export default function Brain() {
       <p>Ads and follow-up use only what you have confirmed.</p>
       {message && <p role="status">{message}</p>}
 
+      <OwnerForms>
       <h2>Your notes</h2>
       <p>
         Anything Claude should know: what sells, what to avoid, what customers
@@ -287,6 +289,7 @@ export default function Brain() {
           </form>
         </>
       )}
+      </OwnerForms>
     </main>
   );
 }

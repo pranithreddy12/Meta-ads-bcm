@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 import { CAUSES } from "../causes";
 import { FindingLine, type Finding } from "../FindingLine";
 import {
@@ -370,13 +371,15 @@ export default function RecommendationsPage() {
     <>
       See their pictures on the{" "}
       <Link href={`/t/${tenantId}/ads`}>Ads page</Link>, then{" "}
-      <button
-        onClick={() =>
-          void run(() => call(`${base}/${id}/publish`, "POST"), "Approved.")
-        }
-      >
-        Run these ads
-      </button>
+      <Owner>
+        <button
+          onClick={() =>
+            void run(() => call(`${base}/${id}/publish`, "POST"), "Approved.")
+          }
+        >
+          Run these ads
+        </button>
+      </Owner>
     </>
   );
   const left = data.earlier.filter(
@@ -422,19 +425,21 @@ export default function RecommendationsPage() {
               <Outcome done={data.done[e.id]} money={money} />
               <p>
                 {publish(e.id)}{" "}
-                <button
-                  onClick={() =>
-                    void run(
-                      () =>
-                        call(`${base}/${e.id}/answer`, "POST", {
-                          agree: false,
-                        }),
-                      "Noted. They will not run.",
-                    )
-                  }
-                >
-                  Not for us
-                </button>
+                <Owner>
+                  <button
+                    onClick={() =>
+                      void run(
+                        () =>
+                          call(`${base}/${e.id}/answer`, "POST", {
+                            agree: false,
+                          }),
+                        "Noted. They will not run.",
+                      )
+                    }
+                  >
+                    Not for us
+                  </button>
+                </Owner>
               </p>
             </div>
           ))}
@@ -567,72 +572,74 @@ export default function RecommendationsPage() {
               {data.mode &&
                 !data.done[r.id]?.by &&
                 CARRIED_OUT.includes(r.action) && (
-                  <form onSubmit={(e) => approve({ content: c, ...r }, e)}>
-                    {r.action === "change_offer" && data.offers.length > 0 && (
-                      <label>
-                        New offer{" "}
-                        <select name="offer" required defaultValue="">
-                          <option value="" disabled>
-                            Choose one you signed for
-                          </option>
-                          {data.offers.map((o) => (
-                            <option key={o}>{o}</option>
+                  <Owner>
+                    <form onSubmit={(e) => approve({ content: c, ...r }, e)}>
+                      {r.action === "change_offer" && data.offers.length > 0 && (
+                        <label>
+                          New offer{" "}
+                          <select name="offer" required defaultValue="">
+                            <option value="" disabled>
+                              Choose one you signed for
+                            </option>
+                            {data.offers.map((o) => (
+                              <option key={o}>{o}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {r.action === "change_offer" &&
+                        data.offers.length === 0 && (
+                          <p>
+                            A new offer needs your signature first. Add it to your{" "}
+                            <Link href={`/t/${tenantId}/limits`}>limits</Link>.
+                          </p>
+                        )}
+                      {r.action === "change_form" && form && (
+                        <fieldset>
+                          <legend>The form asks (up to three)</legend>
+                          {form.available.map((q) => (
+                            <label key={q.key}>
+                              <input
+                                type="checkbox"
+                                name="question"
+                                value={q.key}
+                                defaultChecked={form.chosen.includes(q.key)}
+                              />{" "}
+                              {q.label}
+                              {q.required && " (needed to score leads)"}
+                            </label>
                           ))}
-                        </select>
-                      </label>
-                    )}
-                    {r.action === "change_offer" &&
-                      data.offers.length === 0 && (
+                        </fieldset>
+                      )}
+                      {["change_offer", "change_form"].includes(r.action) && (
+                        <>
+                          <p>
+                            The ads running now are paused once the new ones run.
+                          </p>
+                          <label>
+                            <input type="checkbox" name="test" /> Test it first:
+                            keep both on, then pause the side that loses. Without
+                            a clear winner, the new ads are paused.
+                          </label>
+                        </>
+                      )}
+                      {r.action !== "change_form" && c.proposal && (
                         <p>
-                          A new offer needs your signature first. Add it to your{" "}
-                          <Link href={`/t/${tenantId}/limits`}>limits</Link>.
+                          We write the ads first, from your AI budget. You see
+                          them before they run.
+                          {r.action === "refresh_creative" &&
+                            " If your budget is large enough, we test them beside the ads you have and pause the side that loses."}
                         </p>
                       )}
-                    {r.action === "change_form" && form && (
-                      <fieldset>
-                        <legend>The form asks (up to three)</legend>
-                        {form.available.map((q) => (
-                          <label key={q.key}>
-                            <input
-                              type="checkbox"
-                              name="question"
-                              value={q.key}
-                              defaultChecked={form.chosen.includes(q.key)}
-                            />{" "}
-                            {q.label}
-                            {q.required && " (needed to score leads)"}
-                          </label>
-                        ))}
-                      </fieldset>
-                    )}
-                    {["change_offer", "change_form"].includes(r.action) && (
-                      <>
-                        <p>
-                          The ads running now are paused once the new ones run.
-                        </p>
-                        <label>
-                          <input type="checkbox" name="test" /> Test it first:
-                          keep both on, then pause the side that loses. Without
-                          a clear winner, the new ads are paused.
-                        </label>
-                      </>
-                    )}
-                    {r.action !== "change_form" && c.proposal && (
-                      <p>
-                        We write the ads first, from your AI budget. You see
-                        them before they run.
-                        {r.action === "refresh_creative" &&
-                          " If your budget is large enough, we test them beside the ads you have and pause the side that loses."}
-                      </p>
-                    )}
-                    <button
-                      disabled={
-                        r.action === "change_offer" && data.offers.length === 0
-                      }
-                    >
-                      Approve
-                    </button>
-                  </form>
+                      <button
+                        disabled={
+                          r.action === "change_offer" && data.offers.length === 0
+                        }
+                      >
+                        Approve
+                      </button>
+                    </form>
+                  </Owner>
                 )}
               {data.mode && r.action === "ask_higher_cap" && (
                 <p>
@@ -642,23 +649,27 @@ export default function RecommendationsPage() {
               )}
               <p>
                 {!(data.mode && CARRIED_OUT.includes(r.action)) && (
-                  <button
-                    aria-pressed={r.answer === "agree"}
-                    onClick={() => say({ content: c, ...r }, true)}
-                  >
-                    Good idea
-                  </button>
+                  <Owner>
+                    <button
+                      aria-pressed={r.answer === "agree"}
+                      onClick={() => say({ content: c, ...r }, true)}
+                    >
+                      Good idea
+                    </button>
+                  </Owner>
                 )}{" "}
                 {(!data.done[r.id]?.by ||
                   ["writing", "waiting"].includes(
                     data.done[r.id]?.new_ads?.status ?? "",
                   )) && (
-                  <button
-                    aria-pressed={r.answer === "disagree"}
-                    onClick={() => say({ content: c, ...r }, false)}
-                  >
-                    Not for us
-                  </button>
+                  <Owner>
+                    <button
+                      aria-pressed={r.answer === "disagree"}
+                      onClick={() => say({ content: c, ...r }, false)}
+                    >
+                      Not for us
+                    </button>
+                  </Owner>
                 )}{" "}
                 {r.answer && `Noted: ${ANSWERS[r.answer]}.`}
               </p>
@@ -676,12 +687,14 @@ export default function RecommendationsPage() {
         We look once a week by ourselves. Looking again uses part of this
         month&apos;s AI budget.
       </p>
-      <button
-        disabled={busy}
-        onClick={() => void run(() => call(base, "POST"))}
-      >
-        Look at my account now
-      </button>
+      <Owner>
+        <button
+          disabled={busy}
+          onClick={() => void run(() => call(base, "POST"))}
+        >
+          Look at my account now
+        </button>
+      </Owner>
 
       {data.earlier.length > 0 && (
         <>

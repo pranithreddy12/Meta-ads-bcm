@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Post = {
   id: string;
@@ -107,17 +108,19 @@ export default function PostsPage() {
       )}
 
       <h2>Write your own</h2>
-      <form onSubmit={(e) => void add(e)}>
-        <label>
-          Post
-          <textarea name="body" required maxLength={1500} rows={4} />
-        </label>
-        <label>
-          When (your computer&apos;s time)
-          <input name="when" type="datetime-local" required />
-        </label>
-        <button disabled={saving}>Schedule</button>
-      </form>
+      <Owner>
+        <form onSubmit={(e) => void add(e)}>
+          <label>
+            Post
+            <textarea name="body" required maxLength={1500} rows={4} />
+          </label>
+          <label>
+            When (your computer&apos;s time)
+            <input name="when" type="datetime-local" required />
+          </label>
+          <button disabled={saving}>Schedule</button>
+        </form>
+      </Owner>
 
       <h2>From your plan</h2>
       <p>
@@ -129,12 +132,14 @@ export default function PostsPage() {
       {data.writing === "failed" && (
         <p role="alert">The last try did not work: {data.error}.</p>
       )}
-      <button
-        disabled={busy || !data.has_plan}
-        onClick={() => void run(() => call(`${base}/write`, "POST"))}
-      >
-        Write posts from my plan
-      </button>
+      <Owner>
+        <button
+          disabled={busy || !data.has_plan}
+          onClick={() => void run(() => call(`${base}/write`, "POST"))}
+        >
+          Write posts from my plan
+        </button>
+      </Owner>
       {!data.has_plan && <p>Choose a plan under Strategy first.</p>}
 
       <h2>Messages to your Page</h2>
@@ -142,19 +147,21 @@ export default function PostsPage() {
         Read from Facebook when you ask. We do not keep them. Reply in your Page
         inbox.
       </p>
-      <button
-        onClick={() =>
-          void run(async () =>
-            setInbox(
-              await call<Inbox>(
-                `tenants/${encodeURIComponent(tenantId)}/messages`,
+      <Owner>
+        <button
+          onClick={() =>
+            void run(async () =>
+              setInbox(
+                await call<Inbox>(
+                  `tenants/${encodeURIComponent(tenantId)}/messages`,
+                ),
               ),
-            ),
-          )
-        }
-      >
-        Read recent messages
-      </button>
+            )
+          }
+        >
+          Read recent messages
+        </button>
+      </Owner>
       {inbox && (
         <>
           <p>
@@ -187,32 +194,36 @@ export default function PostsPage() {
               ` · ${p.reactions} reactions, ${p.comments} comments`}
           </h3>
           {p.status === "draft" ? (
-            <form onSubmit={(e) => approve(e, p.id)}>
-              <textarea
-                name="body"
-                aria-label="Post text"
-                defaultValue={p.body}
-                required
-                maxLength={1500}
-                rows={5}
-              />
-              <button>Approve</button>
-            </form>
+            <Owner>
+              <form onSubmit={(e) => approve(e, p.id)}>
+                <textarea
+                  name="body"
+                  aria-label="Post text"
+                  defaultValue={p.body}
+                  required
+                  maxLength={1500}
+                  rows={5}
+                />
+                <button>Approve</button>
+              </form>
+            </Owner>
           ) : (
             <p style={{ whiteSpace: "pre-wrap" }}>{p.body}</p>
           )}
           {p.error && <p role="alert">{p.error}</p>}
           {["draft", "scheduled"].includes(p.status) && (
-            <button
-              onClick={() =>
-                void run(
-                  () => call(`${base}/${p.id}/cancel`, "POST"),
-                  "Post removed.",
-                )
-              }
-            >
-              Remove
-            </button>
+            <Owner>
+              <button
+                onClick={() =>
+                  void run(
+                    () => call(`${base}/${p.id}/cancel`, "POST"),
+                    "Post removed.",
+                  )
+                }
+              >
+                Remove
+              </button>
+            </Owner>
           )}
         </section>
       ))}

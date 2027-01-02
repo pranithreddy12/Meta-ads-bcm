@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useApi } from "../../useApi";
+import { OwnerContext } from "./role";
 
 type Switch = { id: string; reason: string; by_operator: boolean };
 const PAGES = [
@@ -21,8 +22,10 @@ const PAGES = [
   ["recommendations", "Recommendations"],
   ["limits", "Limits"],
   ["activity", "Activity"],
+  ["team", "Team"],
   ["onboarding", "Setup and billing"],
 ];
+const OWNER_ONLY = ["team", "onboarding"];
 
 /** Every client page: the menu, and Pause everything with its way back. */
 export default function ClientLayout({ children }: { children: ReactNode }) {
@@ -31,14 +34,19 @@ export default function ClientLayout({ children }: { children: ReactNode }) {
   const base = `tenants/${encodeURIComponent(tenantId)}`;
   const [stops, setStops] = useState<Switch[]>([]);
   const [message, setMessage] = useState("");
+  const [owner, setOwner] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     setStops(await call<Switch[]>(`${base}/kill-switches`));
   }, [base, call]);
 
   useEffect(() => {
-    if (isSignedIn) load().catch((e: Error) => setMessage(e.message));
-  }, [isSignedIn, load]);
+    if (!isSignedIn) return;
+    call<{ role: string }>(base)
+      .then((t) => setOwner(t.role === "owner"))
+      .catch((e: Error) => setMessage(e.message));
+    load().catch((e: Error) => setMessage(e.message));
+  }, [isSignedIn, base, call, load]);
 
   async function pause() {
     if (!window.confirm("Stop all automation and pause your ads?")) return;
@@ -72,7 +80,7 @@ export default function ClientLayout({ children }: { children: ReactNode }) {
       <header>
         <nav>
           <a href="/">Businesses</a>
-          {PAGES.map(([path, title]) => (
+          {PAGES.filter(([path]) => owner || !OWNER_ONLY.includes(path!)).map(([path, title]) => (
             <a key={title} href={`/t/${tenantId}${path ? `/${path}` : ""}`}>{title}</a>
           ))}
         </nav>
@@ -83,13 +91,15 @@ export default function ClientLayout({ children }: { children: ReactNode }) {
           Automation is stopped: {s.reason}{" "}
           {s.by_operator ? (
             "(set by us; contact us)"
-          ) : (
+          ) : owner ? (
             <button onClick={() => void resume(s.id)}>Resume</button>
+          ) : (
+            "(only the owner can resume)"
           )}
         </p>
       ))}
       {message && <p role="status">{message}</p>}
-      {children}
+      <OwnerContext.Provider value={owner}>{children}</OwnerContext.Provider>
     </>
   );
 }

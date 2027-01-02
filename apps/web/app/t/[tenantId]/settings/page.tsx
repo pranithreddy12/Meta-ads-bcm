@@ -5,6 +5,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { mapLink, type Area } from "../../../area";
 import { useApi } from "../../../useApi";
+import { OwnerForms, useOwner } from "../role";
+import { removeBusiness } from "../../../operator/remove";
 
 type Ask = { label: string; answers: string[]; good: string[]; at_least: number | null };
 type Settings = {
@@ -32,10 +34,12 @@ function point(typed: string): [number, number] | null {
 
 export default function BusinessSettings() {
   const { tenantId } = useParams<{ tenantId: string }>();
+  const owner = useOwner();
   const { isLoaded, isSignedIn, call } = useApi();
   const base = `tenants/${encodeURIComponent(tenantId)}`;
   const [saved, setSaved] = useState<Settings | null>(null);
   const [currency, setCurrency] = useState("");
+  const [name, setName] = useState("");
   const [ready, setReady] = useState(false);
   const [place, setPlace] = useState("");
   const [message, setMessage] = useState("");
@@ -44,11 +48,12 @@ export default function BusinessSettings() {
     if (!isSignedIn) return;
     Promise.all([
       call<Settings | null>(`${base}/business-settings`),
-      call<{ currency: string }>(base),
+      call<{ name: string; currency: string }>(base),
     ])
       .then(([settings, tenant]) => {
         setSaved(settings);
         setCurrency(tenant.currency);
+        setName(tenant.name);
         setPlace(settings?.area ? `${settings.area.latitude}, ${settings.area.longitude}` : "");
         setReady(true);
       })
@@ -99,6 +104,17 @@ export default function BusinessSettings() {
     }
   }
 
+  async function remove() {
+    try {
+      await removeBusiness(name, window, async (body) => {
+        await call(base, "DELETE", body);
+        window.location.assign("/");
+      });
+    } catch (e) {
+      setMessage(`Not deleted: ${(e as Error).message}`);
+    }
+  }
+
   const pin = point(place);
   return (
     <main>
@@ -108,6 +124,7 @@ export default function BusinessSettings() {
         to <a href={`/t/${tenantId}/onboarding`}>Setup</a> after saving.
       </p>
       {ready && (
+        <OwnerForms>
         <form onSubmit={save}>
           <h2>Where you sell</h2>
           <label>
@@ -201,8 +218,16 @@ export default function BusinessSettings() {
           </label>
           <button>Save</button>
         </form>
+        </OwnerForms>
       )}
       {message && <p role="status">{message}</p>}
+      {owner && name && (
+        <>
+          <h2>Delete this business</h2>
+          <p>Removes {name}, its leads, files and history. Only the owner can. It cannot be undone.</p>
+          <button className="stop" onClick={() => void remove()}>Delete {name}</button>
+        </>
+      )}
     </main>
   );
 }

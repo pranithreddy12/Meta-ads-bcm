@@ -5,10 +5,12 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { mapLink, type Area } from "../../../area";
 import { useApi } from "../../../useApi";
+import { useOwner } from "../role";
 
 type State = {
   steps: { key: string; done: boolean }[];
   next: string | null;
+  missing: string[];
   checks: { name: string; ok: boolean; fix: string }[];
 };
 type Fit = {
@@ -49,6 +51,7 @@ const RESULTS = {
 
 export default function Onboarding() {
   const { tenantId } = useParams<{ tenantId: string }>();
+  const owner = useOwner();
   const { isLoaded, isSignedIn, call } = useApi();
   const base = `tenants/${encodeURIComponent(tenantId)}`;
   const [state, setState] = useState<State | null>(null);
@@ -100,6 +103,8 @@ export default function Onboarding() {
 
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
+
+  if (owner === false) return <p>Setup and billing are for the owner of this business.</p>;
 
   const money = (minor: number, currency?: string) =>
     currency
@@ -211,6 +216,9 @@ export default function Onboarding() {
             <a href={`/t/${tenantId}/settings`}>Business settings</a>, where you say who a good lead
             is, where you sell and how you follow up.
           </p>
+          {state.missing.length > 0 && (
+            <p>Still needed: {state.missing.join(", ").replace(/_/g, " ")}.</p>
+          )}
           <label>Legal business name <input name="legal_name" required minLength={2} /></label>
           {FACTS.map(([key, label]) => (
             <label key={key}>

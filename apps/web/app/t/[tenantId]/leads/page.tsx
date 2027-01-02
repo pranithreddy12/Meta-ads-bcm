@@ -2,7 +2,7 @@
 
 import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useApi } from "../../../useApi";
 
 const WAYS: Record<string, string> = { email: "Email", phone: "Calls", whatsapp: "WhatsApp" };
@@ -16,7 +16,10 @@ type Lead = {
   phone: string | null;
   agreed_to: string[];
 };
-const STAGES = ["contacted", "qualified", "booked", "won", "lost"];
+type Detail = { stage: string | null; source: string; answers: Record<string, string> };
+type Questions = { available: { key: string; label: string }[] };
+// "new" takes back a stage set by mistake.
+const STAGES = ["new", "contacted", "qualified", "booked", "won", "lost"];
 const REASONS: [string, string][] = [
   ["price", "Price"],
   ["timing", "Not the right time"],
@@ -34,10 +37,27 @@ export default function Leads() {
   const [message, setMessage] = useState("");
   // Lost and won each ask one more thing before they are saved.
   const [asking, setAsking] = useState<{ id: string; stage: string } | null>(null);
+  const [details, setDetails] = useState<Record<string, Detail | undefined>>({});
+  const [labels, setLabels] = useState<Record<string, string>>({});
+
+  const open = useCallback(
+    async (id: string) => {
+      try {
+        const detail = await call<Detail>(`${base}/leads/${id}`);
+        setDetails((d) => ({ ...d, [id]: detail }));
+      } catch (e) {
+        setMessage((e as Error).message);
+      }
+    },
+    [base, call],
+  );
 
   const load = useCallback(async () => {
     try {
       setLeads(await call<Lead[]>(`${base}/leads`));
+      // Without an industry pack there are no labels: the keys are shown instead.
+      const asked = await call<Questions>(`${base}/meta-ads/lead-questions`).catch(() => null);
+      setLabels(Object.fromEntries(asked?.available.map((q) => [q.key, q.label]) ?? []));
     } catch (e) {
       setMessage((e as Error).message);
     }
@@ -49,8 +69,11 @@ export default function Leads() {
 
   // The new-lead email links to one lead, whose row is not there until the list has loaded.
   useEffect(() => {
-    if (leads.length) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
-  }, [leads]);
+    const linked = window.location.hash.slice(1);
+    if (!leads.some((l) => l.id === linked)) return;
+    document.getElementById(linked)?.scrollIntoView();
+    void open(linked);
+  }, [leads, open]);
 
   if (!isLoaded) return <p>Loading…</p>;
   if (!isSignedIn) return <SignInButton />;
@@ -59,6 +82,7 @@ export default function Leads() {
     try {
       await call(`${base}/leads/${id}/stage`, "POST", { stage, ...more });
       setAsking(null);
+      await open(id);
       setMessage("Saved. The stage is used to measure which ads bring good leads.");
     } catch (e) {
       setMessage((e as Error).message);
@@ -76,9 +100,20 @@ export default function Leads() {
           </thead>
           <tbody>
             {leads.map((l) => (
-              <tr key={l.id} id={l.id}>
+              <Fragment key={l.id}>
+              <tr id={l.id}>
                 <td>{new Date(l.created_at).toLocaleString()}</td>
-                <td>{l.name}</td>
+                <td>
+                  {l.name}{" "}
+                  <button
+                    aria-expanded={!!details[l.id]}
+                    onClick={() =>
+                      details[l.id] ? setDetails((d) => ({ ...d, [l.id]: undefined })) : void open(l.id)
+                    }
+                  >
+                    {details[l.id] ? "Hide" : "Details"}
+                  </button>
+                </td>
                 <td>{l.email}</td>
                 <td>{l.phone}</td>
                 <td>
@@ -132,6 +167,25 @@ export default function Leads() {
                   )}
                 </td>
               </tr>
+              {details[l.id] && (
+                <tr>
+                  <td colSpan={7}>
+                    <dl>
+                      <dt>Stage now</dt>
+                      <dd>{details[l.id]!.stage ?? "new"}</dd>
+                      <dt>Came from</dt>
+                      <dd>{details[l.id]!.source}</dd>
+                      {Object.entries(details[l.id]!.answers).map(([key, answer]) => (
+                        <Fragment key={key}>
+                          <dt>{labels[key] ?? key.replace(/^q_|_[0-9a-f]{8}$/g, "").replace(/_/g, " ")}</dt>
+                          <dd>{answer}</dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

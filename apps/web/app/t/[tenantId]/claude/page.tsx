@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Turn = {
   id: string;
@@ -83,12 +84,14 @@ export default function ClaudePage() {
       )}
       {message && <p role="alert">{message}</p>}
       {!data.ai && <p role="alert">AI is off, so Claude is not looking.</p>}
-      <button
-        disabled={busy || !data.ai}
-        onClick={() => void run(() => call(base, "POST"))}
-      >
-        Think now
-      </button>
+      <Owner>
+        <button
+          disabled={busy || !data.ai}
+          onClick={() => void run(() => call(base, "POST"))}
+        >
+          Think now
+        </button>
+      </Owner>
       {busy && <p role="status">Thinking…</p>}
       {!data.turns.length && <p>Claude has not looked yet.</p>}
       {data.turns

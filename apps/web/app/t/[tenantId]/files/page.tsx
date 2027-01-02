@@ -4,6 +4,7 @@ import { SignInButton } from "@clerk/nextjs";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Item = { id: string; kind: "photo" | "clip"; name: string; bytes: number; created_at: string };
 
@@ -66,23 +67,25 @@ export default function FilesPage() {
       <p>Your ads are made from these. Nothing here is published until you approve an ad.</p>
       {message && <p role="status">{message}</p>}
 
-      <form onSubmit={(e) => void send(e)}>
-        <label>
-          Photos (up to 25 MB) or clips (up to 200 MB)
-          <input
-            name="files"
-            type="file"
-            multiple
-            required
-            accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm"
-          />
-        </label>
-        <label>
-          <input type="checkbox" required /> I may use these files, and everyone in them agreed to
-          appear in our advertising.
-        </label>
-        <button disabled={sending !== ""}>Upload</button>
-      </form>
+      <Owner>
+        <form onSubmit={(e) => void send(e)}>
+          <label>
+            Photos (up to 25 MB) or clips (up to 200 MB)
+            <input
+              name="files"
+              type="file"
+              multiple
+              required
+              accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm"
+            />
+          </label>
+          <label>
+            <input type="checkbox" required /> I may use these files, and everyone in them agreed to
+            appear in our advertising.
+          </label>
+          <button disabled={sending !== ""}>Upload</button>
+        </form>
+      </Owner>
       {sending && <p role="status">{sending}</p>}
 
       {items.length === 0 && <p>No files yet.</p>}
@@ -100,14 +103,16 @@ export default function FilesPage() {
               <video src={shown.url} controls style={{ maxWidth: "20rem" }} />
             ))}
           <button onClick={() => void view(item.id)}>View</button>
-          <button
-            onClick={() => {
-              if (window.confirm(`Delete ${item.name}?`))
-                void run(() => call(`${base}/${item.id}`, "DELETE"));
-            }}
-          >
-            Delete
-          </button>
+          <Owner>
+            <button
+              onClick={() => {
+                if (window.confirm(`Delete ${item.name}?`))
+                  void run(() => call(`${base}/${item.id}`, "DELETE"));
+              }}
+            >
+              Delete
+            </button>
+          </Owner>
         </section>
       ))}
     </main>

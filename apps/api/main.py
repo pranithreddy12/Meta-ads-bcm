@@ -15,7 +15,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError, field_val
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from apps.api import onboarding, operator
+from apps.api import onboarding, operator, team
 from apps.api.auth import current_user
 from apps.api.deps import MEMBER, OWNER, Deletion, Member, erase, get_console, get_sessions, rows
 from apps.watchdog import pause
@@ -73,6 +73,7 @@ if os.environ.get("AI_MODE") == "live":
 app = FastAPI(title="Automation Platform")
 app.include_router(onboarding.router)
 app.include_router(operator.router)
+app.include_router(team.router)
 
 
 @app.middleware("http")
@@ -132,7 +133,7 @@ async def create_tenant(
 @app.get("/tenants/{tenant_id}")
 async def get_tenant(m: Member = MEMBER) -> dict[str, Any]:
     [row] = await rows(m, "SELECT id, name, timezone, currency, status FROM tenants")
-    return row
+    return {**row, "role": m.role}
 
 
 @app.delete("/tenants/{tenant_id}", status_code=204)
@@ -152,8 +153,9 @@ async def facts(m: Member = MEMBER) -> list[dict[str, Any]]:
 
 
 @app.put("/tenants/{tenant_id}/brain/facts/{key}", status_code=204)
-async def put_fact(key: str, body: Fact, m: Member = MEMBER) -> None:
-    """A fact typed by the client is confirmed. AI drafts (phase 4) arrive unconfirmed."""
+async def put_fact(key: str, body: Fact, m: Member = OWNER) -> None:
+    """A fact typed by the owner is confirmed, and ads are written from it.
+    AI drafts (phase 4) arrive unconfirmed."""
     if key == brain.ECONOMICS:
         try:
             body = Fact(value=brain.Economics.model_validate(body.value).model_dump())
@@ -268,8 +270,9 @@ async def release(switch_id: UUID, m: Member = OWNER) -> None:
 async def audit_log(m: Member = MEMBER) -> list[dict[str, Any]]:
     return await rows(
         m,
-        "SELECT created_at, actor, action, target, mandate_version FROM audit_log "
-        "ORDER BY created_at DESC LIMIT 200",
+        "SELECT a.created_at, a.actor, m.name, a.action, a.target, a.mandate_version "
+        "FROM audit_log a LEFT JOIN memberships m ON m.clerk_user_id = a.actor "
+        "ORDER BY a.created_at DESC LIMIT 200",
     )
 
 

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { mapLink, type Area } from "../../../area";
 import { useApi } from "../../../useApi";
+import { Owner } from "../role";
 
 type Mandate = {
   version: number;
@@ -94,35 +95,37 @@ export default function Limits() {
               <strong> This is not what your business settings say. Sign again before new ads.</strong>
             )}
           </p>
-          <form key={mandate.version} onSubmit={sign}>
-            {(["daily", "weekly", "monthly"] as const).map((period) => (
-              <label key={period}>
-                Most per {period.replace("ly", "").replace("dai", "day")}{" "}
-                <input
-                  name={period}
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  required
-                  defaultValue={mandate[`${period}_cap`] / 100}
-                />
-              </label>
-            ))}
-            <label>Offers (comma separated) <input name="offers" required defaultValue={mandate.offers.join(", ")} /></label>
-            <label>Countries <input name="locations" required defaultValue={mandate.locations.join(", ")} /></label>
-            {area && (
-              <p>
-                Ads will show only within {area.radius_km} km of{" "}
-                <a href={mapLink(area.latitude, area.longitude)} target="_blank" rel="noreferrer">
-                  this point
-                </a>
-                . Check it before you sign.
-              </p>
-            )}
-            <label>Your full name <input name="signer_name" required /></label>
-            <label><input type="checkbox" name="accept" required /> I accept these limits</label>
-            <button>Sign new limits</button>
-          </form>
+          <Owner>
+            <form key={mandate.version} onSubmit={sign}>
+              {(["daily", "weekly", "monthly"] as const).map((period) => (
+                <label key={period}>
+                  Most per {period.replace("ly", "").replace("dai", "day")}{" "}
+                  <input
+                    name={period}
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    required
+                    defaultValue={mandate[`${period}_cap`] / 100}
+                  />
+                </label>
+              ))}
+              <label>Offers (comma separated) <input name="offers" required defaultValue={mandate.offers.join(", ")} /></label>
+              <label>Countries <input name="locations" required defaultValue={mandate.locations.join(", ")} /></label>
+              {area && (
+                <p>
+                  Ads will show only within {area.radius_km} km of{" "}
+                  <a href={mapLink(area.latitude, area.longitude)} target="_blank" rel="noreferrer">
+                    this point
+                  </a>
+                  . Check it before you sign.
+                </p>
+              )}
+              <label>Your full name <input name="signer_name" required /></label>
+              <label><input type="checkbox" name="accept" required /> I accept these limits</label>
+              <button>Sign new limits</button>
+            </form>
+          </Owner>
         </>
       )}
     </main>
