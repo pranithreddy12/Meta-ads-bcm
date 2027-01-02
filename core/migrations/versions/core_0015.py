@@ -18,6 +18,7 @@ def upgrade() -> None:
         "CREATE TABLE invites (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
         "created_at timestamptz NOT NULL DEFAULT now(), "
         "tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, "
-        "name text NOT NULL, token_hash text NOT NULL UNIQUE, expires_at timestamptz NOT NULL)"
+        "name text NOT NULL, token_hash text NOT NULL, expires_at timestamptz NOT NULL, "
+        "UNIQUE (tenant_id, token_hash))"
     )
     enable_rls("invites", "SELECT, INSERT, DELETE")
